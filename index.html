@@ -201,7 +201,12 @@ dialog::backdrop{background:rgba(8,10,16,.6);backdrop-filter:blur(3px)}
 .vbar .name{flex:1;font-size:16px}
 .vbody{flex:1;display:flex;min-height:0}
 .stage{flex:1;min-width:0;display:grid;place-items:center;background:color-mix(in srgb,var(--ink) 5%,var(--panel));overflow:auto;position:relative}
-.stage img,.stage video{max-width:100%;max-height:100%;display:block}
+.stage img,.stage video,.peek img{max-width:100%;max-height:100%;display:block}
+/* phone swipe: the file follows the finger, with the previous / next one right beside it */
+.swipe{flex:1;display:flex;min-width:0;min-height:0;position:relative;overflow:hidden}
+.peek{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;pointer-events:none;background:color-mix(in srgb,var(--ink) 5%,var(--panel))}
+.stage.swipeable{touch-action:pan-y pinch-zoom}
+.swipe.settle>*{transition:transform .2s cubic-bezier(.2,.8,.2,1)}
 .stage iframe{width:100%;height:100%;border:0;background:#fff}
 .stage pre{margin:0;padding:18px;width:100%;height:100%;overflow:auto;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;align-self:start}
 .stage .tbl{width:100%;height:100%;overflow:auto;align-self:start}
@@ -973,6 +978,96 @@ function showInfo(f){
   d.showModal();
 }
 
+/* ---- nearby pictures are loaded ahead, so a swipe shows them at once ---- */
+const NEAR = 2;                      // files loaded ahead on EACH side of the open one
+const NEAR_MAX = 5 * 1024 * 1024;    // only pictures under 5 MB; videos and everything else load normally
+const vCache = new Map();            // file id -> <img>; the element itself is reused, so nothing is requested twice
+const canPreload = f => previewOf(f) === 'image' && f.size < NEAR_MAX;
+const nearFile = d => vList[(((vIdx + d) % vList.length) + vList.length) % vList.length];
+function pictureFor(f){
+  let im = vCache.get(f.id);
+  if (im) return im;
+  im = h('img',{class:'pv',alt:f.name,draggable:'false'});
+  im.addEventListener('load', () => im.classList.add('ld')); // fades in once it has loaded
+  im.addEventListener('error', () => { if (vCache.get(f.id) === im) vCache.delete(f.id); if (im.onfail) im.onfail(); });
+  im.src = rawUrl(f);
+  if (canPreload(f)) vCache.set(f.id, im);
+  return im;
+}
+/* Next one first, then the previous one, then further out. Everything outside the window is let go. */
+function preloadNear(){
+  const wanted = new Map([[vList[vIdx].id, vList[vIdx]]]);
+  if (PHONE.matches) for (let d = 1; d <= NEAR; d++) for (const side of [d, -d]) { const f = nearFile(side); wanted.set(f.id, f); }
+  for (const [id, im] of vCache) if (!wanted.has(id)) { vCache.delete(id); if (!im.complete) im.removeAttribute('src'); }
+  if (!PHONE.matches) return;
+  for (const f of wanted.values()) if (canPreload(f)) pictureFor(f);
+  // unpack only the two direct neighbours ahead of time: that costs memory, so not the whole window
+  for (const d of [1, -1]) { const im = vCache.get(nearFile(d).id); if (im && im.decode) im.decode().catch(() => {}); }
+}
+/* What is seen beside the open file while dragging: the loaded picture, or a plain card for anything not loaded ahead. */
+function peekOf(f){
+  const el = h('div',{class:'peek'});
+  const im = vCache.get(f.id);
+  if (im && im.complete && im.naturalWidth) { im.classList.add('ld'); el.append(im); }
+  else el.append(h('div',{class:'noprev k-'+kindOf(f)}, h('div',{class:'tile'}, ic(kindOf(f))), h('div',{text:f.name})));
+  return el;
+}
+/* Drag to look at the neighbour, hold as long as you like; let go past a third of the width (or flick) to move there,
+   otherwise it springs back. */
+function addSwipe(wrap, stage){
+  let g = null, settling = false;
+  const place = dx => { stage.style.transform = dx ? 'translateX('+dx+'px)' : ''; if (g && g.peek) g.peek.style.transform = 'translateX('+(dx + g.side * g.width)+'px)'; };
+  const finish = go => {
+    const cur = g; if (!cur || cur.axis !== 'x') { g = null; return; }
+    const token = vToken;
+    settling = true;
+    if (!REDUCE) wrap.classList.add('settle');
+    void wrap.offsetWidth; // so the transition starts from where the finger let go
+    place(go ? -cur.side * cur.width : 0);
+    g = null;
+    if (cur.peek) cur.peek.style.transform = 'translateX('+(go ? 0 : cur.side * cur.width)+'px)';
+    setTimeout(() => {
+      settling = false;
+      if (token !== vToken) return; // closed, or another file was opened meanwhile
+      wrap.classList.remove('settle');
+      if (cur.peek) cur.peek.remove();
+      if (go) { vIdx = (vIdx + cur.side + vList.length) % vList.length; renderViewer(); }
+    }, REDUCE ? 0 : 210);
+  };
+  stage.addEventListener('touchstart', e => {
+    if (settling) return;
+    if (e.touches.length > 1) { finish(false); return; } // two fingers = pinch zoom, not a swipe
+    const zoomed = window.visualViewport && visualViewport.scale > 1.01;
+    if (!PHONE.matches || zoomed || e.target.closest('.tbl,pre,video,audio,iframe,.navbtn')) return;
+    const t = e.touches[0];
+    g = {x:t.clientX, y:t.clientY, axis:'', dx:0, side:0, peek:null, width:wrap.clientWidth, lastX:t.clientX, lastT:e.timeStamp, speed:0};
+  }, {passive:true});
+  stage.addEventListener('touchmove', e => {
+    if (!g || settling) return;
+    const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (!g.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dx) <= Math.abs(dy)) { g = null; return; }
+      g.axis = 'x';
+    }
+    if (e.timeStamp > g.lastT) g.speed = (t.clientX - g.lastX) / (e.timeStamp - g.lastT);
+    g.lastX = t.clientX; g.lastT = e.timeStamp; g.dx = dx;
+    const side = dx < 0 ? 1 : -1;
+    if (side !== g.side) { // first move, or dragged back past the middle to the other neighbour
+      if (g.peek) g.peek.remove();
+      g.side = side; g.peek = peekOf(nearFile(side)); wrap.append(g.peek);
+    }
+    place(dx);
+  }, {passive:true});
+  stage.addEventListener('touchend', e => {
+    if (!g) return;
+    const held = e.timeStamp - g.lastT > 100; // resting finger: the earlier speed no longer counts
+    const flick = !held && Math.abs(g.speed) > 0.4 && Math.sign(g.speed) === Math.sign(g.dx) && Math.abs(g.dx) > 30;
+    finish(flick || Math.abs(g.dx) > g.width / 3);
+  }, {passive:true});
+  stage.addEventListener('touchcancel', () => finish(false), {passive:true});
+}
+
 async function renderViewer(dir){
   const f = vList[vIdx], k = kindOf(f), kind = previewOf(f), token = ++vToken;
   const v = $('#viewer');
@@ -980,24 +1075,22 @@ async function renderViewer(dir){
   if (vList.length > 1) stage.append(
     h('button',{class:'navbtn l',title:'Previous (←)',onclick:()=>stepViewer(-1)}, ic('left')),
     h('button',{class:'navbtn r',title:'Next (→)',onclick:()=>stepViewer(1)}, ic('right')));
-  if (vList.length > 1) { // phone: swipe sideways to the next / previous file (not over things that scroll or play)
-    let sx = null, sy = 0, st = 0;
-    stage.addEventListener('touchstart', e => { if (e.touches.length === 1) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now(); } else sx = null; }, {passive:true});
-    stage.addEventListener('touchend', e => {
-      if (sx == null || !PHONE.matches || e.target.closest('.tbl,pre,video,audio,iframe,.navbtn')) { sx = null; return; }
-      const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy; sx = null;
-      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - st < 600) stepViewer(dx < 0 ? 1 : -1);
-    }, {passive:true});
+  const wrap = h('div',{class:'swipe'}, stage);
+  if (vList.length > 1) { // phone: drag sideways to the next / previous file (not over things that scroll or play)
+    stage.classList.add('swipeable');
+    addSwipe(wrap, stage);
   }
   stage.addEventListener('click', e => { if (PHONE.matches && e.target.closest('img')) $('#viewer').classList.toggle('bare'); }); // tap the picture: hide / show the buttons
   const fallback = msg => { stage.querySelectorAll('.pv').forEach(e => e.remove()); stage.append(h('div',{class:'noprev pv'}, h('div',{class:'tile'}, ic(k)), h('div',{text:msg}))); };
 
   if (kind === 'image') {
-    const im = h('img',{class:'pv',alt:f.name,src:rawUrl(f)});
-    im.onload = () => im.classList.add('ld'); // fades in once it has loaded
-    im.onerror = () => fallback("Your browser can't display this image type.");
+    const im = pictureFor(f);
+    im.alt = f.name;
+    im.onfail = () => { if (token === vToken) fallback("Your browser can't display this image type."); };
     if (im.complete && im.naturalWidth) im.classList.add('ld');
     stage.append(im);
+    // neighbours start after the open picture has arrived, so they don't slow it down
+    if (!im.complete) for (const ev of ['load','error']) im.addEventListener(ev, () => { if (token === vToken) preloadNear(); }, {once:true});
   }
   else if (kind === 'video') { const vd = h('video',{class:'pv fadein',controls:true,preload:'metadata',src:rawUrl(f)}); vd.onerror = () => fallback("Your browser can't play this video format. Download it instead."); stage.append(vd); }
   else if (kind === 'audio') { const a = h('audio',{class:'pv',controls:true,preload:'metadata',src:rawUrl(f),style:'width:min(520px,90%)'}); a.onerror = () => fallback("Your browser can't play this audio format."); stage.append(h('div',{class:'noprev'}, h('div',{class:'tile'}, ic(k)), a)); }
@@ -1022,7 +1115,8 @@ async function renderViewer(dir){
       h('button',{class:'btn ghost icon sm ph',title:'Details','aria-label':'Details',onclick:()=>showInfo(f)}, ic('info')),
       h('button',{class:'btn ghost icon sm vdl',title:'Download',onclick:()=>download(f)}, ic('download')),
       h('button',{class:'btn ghost icon sm',title:'Close (Esc)',onclick:()=>v.close()}, ic('x'))),
-    h('div',{class:'vbody'}, stage, info));
+    h('div',{class:'vbody'}, wrap, info));
+  if (!(kind === 'image' && !stage.querySelector('img.ld'))) preloadNear();
 }
 
 async function loadText(f, kind, stage, token, fallback){
@@ -1068,7 +1162,7 @@ function tableOf(rows){
     h('tbody',{}, rows.slice(1).map((r,i) => h('tr',{}, h('td',{text:String(i+1)}), pad(r).map(c => h('td',{text:c,title:c}))))));
 }
 $('#viewer').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
-$('#viewer').addEventListener('close', () => { vToken++; clearTimeout(vStep); vStep = 0; $('#viewer').classList.remove('bare'); $('#viewer').replaceChildren(); });
+$('#viewer').addEventListener('close', () => { vToken++; clearTimeout(vStep); vStep = 0; for (const im of vCache.values()) if (!im.complete) im.removeAttribute('src'); vCache.clear(); $('#viewer').classList.remove('bare'); $('#viewer').replaceChildren(); });
 
 /* ---------- uploads ---------- */
 const jobs = []; let jobSeq = 0, running = 0;
