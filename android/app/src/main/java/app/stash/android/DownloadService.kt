@@ -20,11 +20,16 @@ import java.util.concurrent.atomic.AtomicInteger
  * the notification shade) when the user leaves the app. Started by [Downloader.start]; stops itself when the queue is empty.
  * While the app is on screen the same progress and the result go to the in-app banner ([Events]) instead of a result
  * notification. All notifications are built by [Notify].
+ *
+ * With more than one download in the queue the text says "File 2 of 3": [batchStarted] counts the downloads queued since
+ * the queue was last empty, [batchDone] the ones that have finished (or failed or been cancelled).
  */
 class DownloadService : Service() {
     private val exec = Executors.newSingleThreadExecutor()
     private val jobs = CopyOnWriteArrayList<Downloader.Job>()
     private val pending = AtomicInteger(0) // running + waiting
+    private val batchStarted = AtomicInteger(0)
+    private val batchDone = AtomicInteger(0)
     private val lastStart = AtomicInteger(0)
     private val seq = AtomicInteger(0)
     private val main = Handler(Looper.getMainLooper())
@@ -58,6 +63,7 @@ class DownloadService : Service() {
         }
         jobs.add(job)
         pending.incrementAndGet()
+        batchStarted.incrementAndGet()
         exec.execute { runJob(job) }
         return START_NOT_STICKY
     }
@@ -91,9 +97,12 @@ class DownloadService : Service() {
             else finishFail(name, e.message ?: e.javaClass.simpleName)
         } finally {
             jobs.remove(job)
+            batchDone.incrementAndGet()
             if (pending.decrementAndGet() == 0) {
                 main.post {
-                    if (pending.get() == 0) { // nothing new arrived meanwhile
+                    if (pending.get() == 0) { // nothing new arrived meanwhile: the batch is over, the next one counts from 1 again
+                        batchStarted.set(0)
+                        batchDone.set(0)
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf(lastStart.get())
                     }
@@ -102,14 +111,22 @@ class DownloadService : Service() {
         }
     }
 
+    /** "File 2 of 3" while more than one download is in this batch, otherwise empty. */
+    private fun position(): String {
+        val total = batchStarted.get()
+        return if (total > 1) "File ${(batchDone.get() + 1).coerceAtMost(total)} of $total" else ""
+    }
+
     private fun update(title: String, text: String, done: Long, total: Long) {
-        val queue = pending.get() - 1
-        Notify.downloading(this, NOTIF_PROGRESS, title, if (queue > 0) "$text  (+$queue waiting)" else text, done, total, cancelIntent())
+        val pos = position()
+        val line = if (pos.isEmpty()) text else "$pos · $text"
+        Notify.downloading(this, NOTIF_PROGRESS, title, line, done, total, cancelIntent())
         val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
+        val banner = if (pct >= 0) "Downloading $title: $pct%" else "Downloading $title…"
         Events.post(
             Events.Msg(
                 "download", Events.Kind.PROGRESS,
-                if (pct >= 0) "Downloading $title: $pct%" else "Downloading $title…", pct, ttlMs = 600_000,
+                if (pos.isEmpty()) banner else "$pos · $banner", pct, ttlMs = 600_000,
             )
         )
     }
