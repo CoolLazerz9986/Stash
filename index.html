@@ -206,6 +206,9 @@ dialog::backdrop{background:rgba(8,10,16,.6);backdrop-filter:blur(3px)}
 .swipe{flex:1;display:flex;min-width:0;min-height:0;position:relative;overflow:hidden}
 .peek{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;pointer-events:none;background:color-mix(in srgb,var(--ink) 5%,var(--panel))}
 .stage.swipeable{touch-action:pan-y pinch-zoom}
+/* phone image zoom: the gestures are handled by the script, so only the picture grows, not the page or buttons */
+.stage.zoomable{touch-action:none;overflow:hidden}
+.stage.zoomable img.zsmooth{transition:transform .2s ease-out,opacity .3s}
 .swipe.settle>*{transition:transform .2s cubic-bezier(.2,.8,.2,1)}
 .stage iframe{width:100%;height:100%;border:0;background:#fff}
 .stage pre{margin:0;padding:18px;width:100%;height:100%;overflow:auto;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;align-self:start}
@@ -1004,17 +1007,75 @@ function preloadNear(){
   // unpack only the two direct neighbours ahead of time: that costs memory, so not the whole window
   for (const d of [1, -1]) { const im = vCache.get(nearFile(d).id); if (im && im.decode) im.decode().catch(() => {}); }
 }
+/* ---- zoom (phone): pinch, double-tap, and drag while zoomed ---- */
+const ZOOM_MAX = 5, ZOOM_TAP = 2.5;
+function addZoom(stage, im){
+  let z = 1, x = 0, y = 0, base = null;
+  im.style.transform = ''; im.classList.remove('zsmooth'); // a reused picture starts at normal size
+  // measured on the frame around the stage: it stays put while the stage itself is being swiped
+  const centre = () => { const r = stage.parentNode.getBoundingClientRect(); return {x:r.left + r.width/2, y:r.top + r.height/2}; };
+  const apply = () => {
+    const mx = Math.max(0, (im.offsetWidth*z - stage.clientWidth)/2), my = Math.max(0, (im.offsetHeight*z - stage.clientHeight)/2);
+    x = Math.min(mx, Math.max(-mx, x)); y = Math.min(my, Math.max(-my, y)); // never drag the picture away from the edges
+    im.style.transform = z > 1 ? 'translate('+x+'px,'+y+'px) scale('+z+')' : '';
+  };
+  const mid = t => t.length > 1 ? {x:(t[0].clientX+t[1].clientX)/2, y:(t[0].clientY+t[1].clientY)/2, d:Math.hypot(t[0].clientX-t[1].clientX, t[0].clientY-t[1].clientY)}
+                                : {x:t[0].clientX, y:t[0].clientY, d:0};
+  /* Start (again) from where the fingers are now: called whenever a finger lands or lifts. */
+  const anchor = e => {
+    base = null;
+    if (!PHONE.matches || !im.isConnected || !im.naturalWidth || !e.touches.length || (e.touches.length === 1 && z === 1)) return;
+    im.classList.remove('zsmooth');
+    base = {...mid(e.touches), z, tx:x, ty:y, c:centre()};
+  };
+  for (const ev of ['touchstart','touchend','touchcancel']) stage.addEventListener(ev, e => {
+    anchor(e);
+    if (!e.touches.length && z < 1.05 && z !== 1) { z = 1; x = y = 0; apply(); }
+  }, {passive:true});
+  stage.addEventListener('touchmove', e => {
+    if (!base) return;
+    const m = mid(e.touches);
+    z = base.d && m.d ? Math.min(ZOOM_MAX, Math.max(1, base.z * m.d / base.d)) : base.z;
+    // the spot of the picture that was under the fingers stays under them
+    x = m.x - base.c.x - (base.x - base.c.x - base.tx) * z / base.z;
+    y = m.y - base.c.y - (base.y - base.c.y - base.ty) * z / base.z;
+    apply();
+  }, {passive:true});
+  return {
+    get zoomed(){ return z > 1; },
+    toggle(px, py){
+      if (!REDUCE) im.classList.add('zsmooth');
+      if (z > 1) { z = 1; x = y = 0; }
+      else { const c = centre(); z = ZOOM_TAP; x = (px - c.x) * (1 - z); y = (py - c.y) * (1 - z); }
+      apply();
+    },
+    refit: apply
+  };
+}
+/* One tap hides / shows the buttons; two quick taps zoom. So a single tap waits a moment for a second one. */
+function addTaps(stage, zoom){
+  let timer = 0, last = null;
+  const token = vToken;
+  stage.addEventListener('click', e => {
+    if (!PHONE.matches || !e.target.closest('img')) return;
+    if (timer && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40) { clearTimeout(timer); timer = 0; zoom.toggle(e.clientX, e.clientY); return; }
+    clearTimeout(timer);
+    last = {x:e.clientX, y:e.clientY};
+    timer = setTimeout(() => { timer = 0; if (token === vToken) { $('#viewer').classList.toggle('bare'); zoom.refit(); } }, 280);
+  });
+}
+
 /* What is seen beside the open file while dragging: the loaded picture, or a plain card for anything not loaded ahead. */
 function peekOf(f){
   const el = h('div',{class:'peek'});
   const im = vCache.get(f.id);
-  if (im && im.complete && im.naturalWidth) { im.classList.add('ld'); el.append(im); }
+  if (im && im.complete && im.naturalWidth) { im.classList.add('ld'); im.classList.remove('zsmooth'); im.style.transform = ''; el.append(im); }
   else el.append(h('div',{class:'noprev k-'+kindOf(f)}, h('div',{class:'tile'}, ic(kindOf(f))), h('div',{text:f.name})));
   return el;
 }
 /* Drag to look at the neighbour, hold as long as you like; let go past a third of the width (or flick) to move there,
    otherwise it springs back. */
-function addSwipe(wrap, stage){
+function addSwipe(wrap, stage, isZoomed){
   let g = null, settling = false;
   const place = dx => { stage.style.transform = dx ? 'translateX('+dx+'px)' : ''; if (g && g.peek) g.peek.style.transform = 'translateX('+(dx + g.side * g.width)+'px)'; };
   const finish = go => {
@@ -1038,7 +1099,7 @@ function addSwipe(wrap, stage){
     if (settling) return;
     if (e.touches.length > 1) { finish(false); return; } // two fingers = pinch zoom, not a swipe
     const zoomed = window.visualViewport && visualViewport.scale > 1.01;
-    if (!PHONE.matches || zoomed || e.target.closest('.tbl,pre,video,audio,iframe,.navbtn')) return;
+    if (!PHONE.matches || zoomed || isZoomed() || e.target.closest('.tbl,pre,video,audio,iframe,.navbtn')) return;
     const t = e.touches[0];
     g = {x:t.clientX, y:t.clientY, axis:'', dx:0, side:0, peek:null, width:wrap.clientWidth, lastX:t.clientX, lastT:e.timeStamp, speed:0};
   }, {passive:true});
@@ -1076,11 +1137,11 @@ async function renderViewer(dir){
     h('button',{class:'navbtn l',title:'Previous (←)',onclick:()=>stepViewer(-1)}, ic('left')),
     h('button',{class:'navbtn r',title:'Next (→)',onclick:()=>stepViewer(1)}, ic('right')));
   const wrap = h('div',{class:'swipe'}, stage);
+  let zoom = null;
   if (vList.length > 1) { // phone: drag sideways to the next / previous file (not over things that scroll or play)
     stage.classList.add('swipeable');
-    addSwipe(wrap, stage);
+    addSwipe(wrap, stage, () => !!zoom && zoom.zoomed);
   }
-  stage.addEventListener('click', e => { if (PHONE.matches && e.target.closest('img')) $('#viewer').classList.toggle('bare'); }); // tap the picture: hide / show the buttons
   const fallback = msg => { stage.querySelectorAll('.pv').forEach(e => e.remove()); stage.append(h('div',{class:'noprev pv'}, h('div',{class:'tile'}, ic(k)), h('div',{text:msg}))); };
 
   if (kind === 'image') {
@@ -1089,6 +1150,9 @@ async function renderViewer(dir){
     im.onfail = () => { if (token === vToken) fallback("Your browser can't display this image type."); };
     if (im.complete && im.naturalWidth) im.classList.add('ld');
     stage.append(im);
+    stage.classList.add('zoomable');
+    zoom = addZoom(stage, im);
+    addTaps(stage, zoom);
     // neighbours start after the open picture has arrived, so they don't slow it down
     if (!im.complete) for (const ev of ['load','error']) im.addEventListener(ev, () => { if (token === vToken) preloadNear(); }, {once:true});
   }
