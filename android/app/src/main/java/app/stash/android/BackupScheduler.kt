@@ -104,6 +104,7 @@ object BackupScheduler {
         val wm = WorkManager.getInstance(ctx)
         wm.cancelUniqueWork(NOW)
         wm.cancelUniqueWork(PERIODIC)
+        PickedFiles.clear(ctx) // a cancelled selection is not sent later
         apply(ctx)
     }
 
@@ -123,13 +124,22 @@ object BackupScheduler {
     }
 
     /** "Back up now" (also after a schedule is switched on or a folder is added): runs as soon as the network rule is met (ignores the charging rule, you asked for it). */
-    fun runNow(ctx: Context) {
+    fun runNow(ctx: Context) = enqueueNow(ctx, picked = false)
+
+    /** Uploads only the files saved with [PickedFiles.save]. Same network rule and Cancel button as [runNow]. */
+    fun runPicked(ctx: Context) = enqueueNow(ctx, picked = true)
+
+    private fun enqueueNow(ctx: Context, picked: Boolean) {
         val p = Prefs(ctx)
         val request = OneTimeWorkRequestBuilder<BackupWorker>()
             .setConstraints(constraints(p, false))
-            .setInputData(Data.Builder().putBoolean(BackupWorker.MANUAL, true).build())
+            .setInputData(
+                Data.Builder().putBoolean(BackupWorker.MANUAL, true).putBoolean(BackupWorker.PICKED, picked).build()
+            )
             .build()
-        WorkManager.getInstance(ctx).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            NOW, if (picked) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, request,
+        )
         noteWifiWait(ctx, chats = false, force = true)
     }
 

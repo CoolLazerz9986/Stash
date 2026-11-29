@@ -35,12 +35,16 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     private val db = BackupDb(applicationContext)
     private var lastTick = 0L
     private var foreground = false // setForeground worked, so the notification may be refreshed
+    private val picked = params.inputData.getBoolean(PICKED, false) // only the files the user selected
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         // the periodic job and a one-off run must never overlap (they would upload the same file twice)
-        if (!RUNNING.compareAndSet(false, true)) return@withContext Result.success()
+        // a selection must not be dropped just because another run is busy: it tries again shortly
+        if (!RUNNING.compareAndSet(false, true)) return@withContext if (picked) Result.retry() else Result.success()
         try {
-            backup()
+            val result = backup()
+            if (picked && result != Result.retry()) PickedFiles.clear(applicationContext) // finished, or gave up
+            result
         } finally {
             RUNNING.set(false)
         }
@@ -52,7 +56,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (!inputData.getBoolean(MANUAL, false) &&
             (!prefs.backupEnabled || System.currentTimeMillis() < prefs.pausedUntil)
         ) return Result.success()
-        if (prefs.fileTrees.isEmpty()) return stop("Choose at least one folder to back up")
+        if (picked && prefs.pickedFiles.isEmpty()) return Result.success()
+        if (!picked && prefs.fileTrees.isEmpty()) return stop("Choose at least one folder to back up")
 
         val base = prefs.serverUrl
         val session = try {
@@ -63,13 +68,15 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
         if (session.api < 2) return stop("The server needs the updated server.py")
         if (session.authRequired && prefs.apiKey.isEmpty()) {
-            return stop("Not connected: tap Back up now while logged in", alert = true)
+            return stop("Not connected: start a backup again while logged in", alert = true)
         }
         val limit = session.maxBytes
 
-        prefs.status = "Looking for new files…"
+        prefs.status = if (picked) "Preparing the selected files…" else "Looking for new files…"
         val todo = try {
-            FileSource.list(applicationContext, prefs) { isStopped }.filter { !db.isDone(it.uri.toString(), it.size, it.modified) }
+            // selected files skip the folder filters and are always checked with the server again
+            if (picked) PickedFiles.load(applicationContext)
+            else FileSource.list(applicationContext, prefs) { isStopped }.filter { !db.isDone(it.uri.toString(), it.size, it.modified) }
         } catch (e: UploadCancelled) {
             return Result.retry()
         } catch (e: SecurityException) {
@@ -143,9 +150,9 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (present > 0) parts.add("$present already on the server")
         if (skipped > 0) parts.add("$skipped skipped")
         if (tooBig > 0) parts.add("$tooBig too big for the server limit (${limit / 1048576} MB)")
-        if (failed > 0) parts.add("$failed failed (will retry next time)")
+        if (failed > 0) parts.add(if (picked) "$failed failed (select them again to retry)" else "$failed failed (will retry next time)")
         prefs.lastRun = System.currentTimeMillis()
-        prefs.status = (if (parts.isEmpty()) "Everything is backed up" else parts.joinToString(", ")) +
+        prefs.status = (if (parts.isEmpty()) "Everything is backed up" else (if (picked) "Selected files: " else "") + parts.joinToString(", ")) +
             (if (lastProblem.isNotEmpty()) ". Last problem: $lastProblem" else "")
         Notify.clear(applicationContext, NOTIF_ALERT)
         return Result.success()
@@ -233,6 +240,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
     companion object {
         const val MANUAL = "manual"
+        const val PICKED = "picked"
         private val RUNNING = AtomicBoolean(false)
         private const val NOTIF_PROGRESS = 41
         private const val NOTIF_ALERT = 42

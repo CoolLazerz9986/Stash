@@ -59,6 +59,11 @@ class Prefs(ctx: Context) {
         get() = sp.getLong("pausedUntil", 0L)
         set(v) = sp.edit().putLong("pausedUntil", v).apply()
 
+    /** Files chosen with "Select files to back up" that are still waiting to be uploaded. See [PickedFiles]. */
+    var pickedFiles: Set<String>
+        get() = sp.getStringSet("pickedFiles", emptySet())?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("pickedFiles", v.toSet()).apply()
+
     var enabledSince: Long
         get() = sp.getLong("enabledSince", 0L)
         set(v) = sp.edit().putLong("enabledSince", v).apply()

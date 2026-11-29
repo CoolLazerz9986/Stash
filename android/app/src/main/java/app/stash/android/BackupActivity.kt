@@ -33,6 +33,7 @@ class BackupActivity : ComponentActivity() {
     private lateinit var excludeButton: android.widget.Button
     private lateinit var backupButton: android.widget.Button
     private lateinit var cancelButton: android.widget.Button
+    private lateinit var pickButton: android.widget.Button
     private var busy = false // a phone backup is running or queued
     private var connecting = false
     private lateinit var chatBackupButton: android.widget.Button
@@ -64,6 +65,11 @@ class BackupActivity : ComponentActivity() {
         }
     }
 
+    /** System file picker with multi-select: the chosen files are uploaded once, whatever the folders and filters say. */
+    private val filePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) backupSelected(uris)
+    }
+
     /** System folder picker: gives read access to one folder tree without any storage permission. */
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -91,6 +97,7 @@ class BackupActivity : ComponentActivity() {
         excludeButton = Ui.button(this, "") { chooseExclusions() }
         backupButton = Ui.button(this, "Back up now", Ui.Kind.PRIMARY) { backupNow() }
         cancelButton = Ui.button(this, "Cancel backup", Ui.Kind.DANGER) { cancelBackup() }
+        pickButton = Ui.button(this, "Select files to back up") { filePicker.launch(arrayOf("*/*")) }
 
         // Same layout idea as the website: grey page, one rounded card per group.
         val serverCard = Ui.card(
@@ -113,6 +120,7 @@ class BackupActivity : ComponentActivity() {
             statusText,
             backupButton,
             cancelButton,
+            pickButton,
             Ui.gap(this, 4),
         )
         val note = Ui.muted(
@@ -244,6 +252,8 @@ class BackupActivity : ComponentActivity() {
         backupButton.visibility = if (busy) android.view.View.GONE else android.view.View.VISIBLE
         cancelButton.visibility = if (busy) android.view.View.VISIBLE else android.view.View.GONE
         backupButton.isEnabled = !connecting
+        pickButton.visibility = backupButton.visibility // while a run is on, only Cancel is left
+        pickButton.isEnabled = !connecting
         scheduleButton.isEnabled = !connecting
         chatBackupButton.visibility = if (chatBusy) android.view.View.GONE else android.view.View.VISIBLE
         chatCancelButton.visibility = if (chatBusy) android.view.View.VISIBLE else android.view.View.GONE
@@ -322,6 +332,23 @@ class BackupActivity : ComponentActivity() {
         }
     }
 
+    private fun backupSelected(uris: List<android.net.Uri>) {
+        connectThen(needFolders = false) {
+            val room = PickedFiles.room(this)
+            when {
+                busy -> toast("A backup is already running. Select the files again when it finishes.")
+                uris.size > room -> toast("Too many files: select up to $room at a time")
+                else -> {
+                    prefs.pausedUntil = 0 // starting a backup yourself ends today's pause, like Back up now
+                    PickedFiles.save(this, uris)
+                    prefs.status = "Starting…"
+                    BackupScheduler.runPicked(this)
+                    if (BackupScheduler.waitingForWifi(this)) queued("Backup")
+                }
+            }
+        }
+    }
+
     private fun startRun() {
         prefs.status = "Starting…"
         BackupScheduler.runNow(this)
@@ -357,9 +384,9 @@ class BackupActivity : ComponentActivity() {
     }
 
     /** Checks the folders and the server, then runs [then] on the main thread. */
-    private fun connectThen(then: () -> Unit) {
+    private fun connectThen(needFolders: Boolean = true, then: () -> Unit) {
         if (connecting) return
-        if (prefs.fileTrees.isEmpty()) {
+        if (needFolders && prefs.fileTrees.isEmpty()) {
             toast("Choose at least one folder first")
             return
         }
