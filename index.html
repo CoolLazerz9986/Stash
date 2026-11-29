@@ -217,6 +217,14 @@ dialog::backdrop{background:rgba(8,10,16,.6);backdrop-filter:blur(3px)}
 .tbl th,.tbl td{border:1px solid var(--line);padding:5px 10px;text-align:left;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbl th{position:sticky;top:0;background:var(--panel)}
 .tbl td:first-child,.tbl th:first-child{color:var(--muted);background:var(--panel);position:sticky;left:0}
+/* our own audio player, in place of the browser's (whose seek dot and ⋮ menu differ from phone to phone) */
+.aplayer{width:min(420px,calc(100vw - 48px));margin:18px auto 0;display:grid;gap:10px;justify-items:center}
+.aplayer .seek{width:100%;height:28px;margin:0;accent-color:var(--accent);touch-action:none;cursor:pointer}
+.aplayer .times{width:100%;display:flex;justify-content:space-between;font-size:12.5px;font-variant-numeric:tabular-nums;margin-top:-8px}
+.aplayer .ctl{display:grid;grid-template-columns:64px 64px 64px;gap:18px;align-items:center;justify-items:center}
+.aplayer .playbtn{grid-column:2;width:64px;height:64px;padding:0;border-radius:999px;justify-content:center}
+.aplayer .playbtn svg{width:28px;height:28px}
+.aplayer .speed{grid-column:3;min-width:56px;justify-content:center}
 .noprev{text-align:center;color:var(--muted);padding:30px}
 .noprev .tile{width:84px;height:84px;margin:0 auto 14px}
 .noprev .tile svg{width:38px;height:38px}
@@ -327,6 +335,10 @@ dialog::backdrop{background:rgba(8,10,16,.6);backdrop-filter:blur(3px)}
   .row .sub.m{display:block}
   body:has(#bulk:not([hidden])) .row{grid-template-columns:28px minmax(0,1fr)}
   body:has(#bulk:not([hidden])) .row .pick{display:grid}
+  .row.k-audio:not(.head){grid-template-columns:minmax(0,1fr) auto}
+  .row.k-audio:not(.head) .acts{display:flex}
+  body:has(#bulk:not([hidden])) .row.k-audio:not(.head){grid-template-columns:28px minmax(0,1fr)}
+  body:has(#bulk:not([hidden])) .row.k-audio:not(.head) .acts{display:none}
 
   /* selecting: the actions sit at the bottom, where the thumb is */
   .bulk{position:fixed;left:0;right:0;bottom:0;z-index:45;margin:0;gap:6px;flex-wrap:nowrap;border-radius:16px 16px 0 0;
@@ -538,6 +550,7 @@ const ICONS = {
   code:'M16 18l6-6-6-6 M8 6l-6 6 6 6',
   other:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6',
   left:'M15 18l-6-6 6-6', right:'M9 18l6-6-6-6',
+  play:'M7 4l13 8-13 8z', pause:'M8 5v14 M16 5v14',
   logout:'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9',
   lock:'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M7 11V7a5 5 0 0 1 10 0v4',
   box:'M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7z M3.3 7L12 12l8.7-5 M12 22V12',
@@ -834,9 +847,17 @@ function buildItem(f, i, list){
     h('div',{class:'c',text:fmtBytes(f.size)}),
     h('div',{class:'c type',text:(extOf(f.name)||'file').toUpperCase()}),
     h('div',{class:'c when',title:fmtFull(f.created),text:fmtWhen(f.created)}),
-    h('div',{class:'acts'},
-      h('button',{class:'btn ghost icon sm',title:'Download',onclick:e=>{ e.stopPropagation(); download(f); }}, ic('download')),
-      h('button',{class:'btn ghost icon sm',title:'Delete',onclick:e=>{ e.stopPropagation(); removeFiles([f]); }}, ic('trash'))));
+    h('div',{class:'acts'}, k === 'audio'
+      ? h('button',{class:'btn ghost icon sm',title:'More','aria-label':'More actions for '+f.name,onclick:e=>{ e.stopPropagation(); audioMenu(e.currentTarget, f); }}, ic('more'))
+      : [h('button',{class:'btn ghost icon sm',title:'Download',onclick:e=>{ e.stopPropagation(); download(f); }}, ic('download')),
+         h('button',{class:'btn ghost icon sm',title:'Delete',onclick:e=>{ e.stopPropagation(); removeFiles([f]); }}, ic('trash'))]));
+}
+function audioMenu(anchor, f){
+  openMenu(anchor, [
+    {label:'Download', icon:'download', run:() => download(f)},
+    {label:'Details', icon:'info', run:() => showInfo(f)},
+    {label:'Rename', icon:'edit', run:() => renameFile(f)},
+    {label:'Delete', icon:'trash', danger:true, run:() => removeFiles([f])}]);
 }
 
 function renderFiles(){
@@ -1075,6 +1096,7 @@ function peekOf(f){
 }
 /* Drag to look at the neighbour, hold as long as you like; let go past a third of the width (or flick) to move there,
    otherwise it springs back. */
+const VIDEO_BAR = 72; // px
 function addSwipe(wrap, stage, isZoomed){
   let g = null, settling = false;
   const place = dx => { stage.style.transform = dx ? 'translateX('+dx+'px)' : ''; if (g && g.peek) g.peek.style.transform = 'translateX('+(dx + g.side * g.width)+'px)'; };
@@ -1099,7 +1121,9 @@ function addSwipe(wrap, stage, isZoomed){
     if (settling) return;
     if (e.touches.length > 1) { finish(false); return; } // two fingers = pinch zoom, not a swipe
     const zoomed = window.visualViewport && visualViewport.scale > 1.01;
-    if (!PHONE.matches || zoomed || isZoomed() || e.target.closest('.tbl,pre,video,audio,iframe,.navbtn')) return;
+    if (!PHONE.matches || zoomed || isZoomed() || e.target.closest('.tbl,pre,iframe,.navbtn,.aplayer .seek')) return;
+    // a video can be swiped too, except along its bottom edge, where the player's own seek bar is
+    if (e.target.tagName === 'VIDEO' && e.touches[0].clientY > e.target.getBoundingClientRect().bottom - VIDEO_BAR) return;
     const t = e.touches[0];
     g = {x:t.clientX, y:t.clientY, axis:'', dx:0, side:0, peek:null, width:wrap.clientWidth, lastX:t.clientX, lastT:e.timeStamp, speed:0};
   }, {passive:true});
@@ -1127,6 +1151,29 @@ function addSwipe(wrap, stage, isZoomed){
     finish(flick || Math.abs(g.dx) > g.width / 3);
   }, {passive:true});
   stage.addEventListener('touchcancel', () => finish(false), {passive:true});
+}
+
+const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
+const clock = t => { if (!isFinite(t)) return '–:––'; t = Math.floor(t); const hrs = Math.floor(t/3600), m = Math.floor(t/60)%60, sec = String(t%60).padStart(2,'0'); return hrs ? hrs+':'+String(m).padStart(2,'0')+':'+sec : m+':'+sec; };
+function audioPlayer(f, onError){
+  const a = h('audio',{preload:'metadata',src:rawUrl(f)});
+  const seek = h('input',{type:'range',class:'seek',min:'0',max:'1000',value:'0','aria-label':'Position'});
+  const now = h('span',{text:'0:00'}), total = h('span',{text:'–:––'});
+  const play = h('button',{type:'button',class:'btn primary playbtn','aria-label':'Play'}, ic('play'));
+  const speed = h('button',{type:'button',class:'btn sm speed',title:'Playback speed',text:'1×'});
+  let seeking = false, rate = 0;
+  const known = () => isFinite(a.duration) && a.duration > 0;
+  const icon = () => { play.replaceChildren(ic(a.paused ? 'play' : 'pause')); play.setAttribute('aria-label', a.paused ? 'Play' : 'Pause'); };
+  const tick = () => { now.textContent = clock(a.currentTime); if (!seeking && known()) seek.value = String(Math.round(a.currentTime / a.duration * 1000)); };
+  play.onclick = () => { if (a.paused) a.play().catch(() => {}); else a.pause(); };
+  speed.onclick = () => { rate = (rate + 1) % SPEEDS.length; a.playbackRate = SPEEDS[rate]; speed.textContent = SPEEDS[rate]+'×'; };
+  seek.oninput = () => { seeking = true; if (known()) now.textContent = clock(seek.value / 1000 * a.duration); };
+  seek.onchange = () => { seeking = false; if (known()) a.currentTime = seek.value / 1000 * a.duration; };
+  a.onplay = a.onpause = a.onended = icon;
+  a.ontimeupdate = tick;
+  a.onloadedmetadata = a.ondurationchange = () => { total.textContent = clock(a.duration); seek.disabled = !known(); tick(); };
+  a.onerror = onError;
+  return h('div',{class:'aplayer'}, a, seek, h('div',{class:'times'}, now, total), h('div',{class:'ctl'}, play, speed));
 }
 
 async function renderViewer(dir){
@@ -1157,7 +1204,8 @@ async function renderViewer(dir){
     if (!im.complete) for (const ev of ['load','error']) im.addEventListener(ev, () => { if (token === vToken) preloadNear(); }, {once:true});
   }
   else if (kind === 'video') { const vd = h('video',{class:'pv fadein',controls:true,preload:'metadata',src:rawUrl(f)}); vd.onerror = () => fallback("Your browser can't play this video format. Download it instead."); stage.append(vd); }
-  else if (kind === 'audio') { const a = h('audio',{class:'pv',controls:true,preload:'metadata',src:rawUrl(f),style:'width:min(520px,90%)'}); a.onerror = () => fallback("Your browser can't play this audio format."); stage.append(h('div',{class:'noprev'}, h('div',{class:'tile'}, ic(k)), a)); }
+  else if (kind === 'audio') stage.append(h('div',{class:'noprev pv'}, h('div',{class:'tile'}, ic(k)),
+    audioPlayer(f, () => { if (token === vToken) fallback("Your browser can't play this audio format."); })));
   else if (kind === 'pdf') stage.append(h('iframe',{class:'pv fadein',src:rawUrl(f),title:f.name}));
   else if (kind === 'text' || kind === 'table') {
     stage.append(h('div',{class:'loading pv'}, h('i')));
