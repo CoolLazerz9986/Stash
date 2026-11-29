@@ -678,8 +678,7 @@ const PHONE = matchMedia('(max-width:640px), (max-height:480px) and (pointer:coa
 
 /* ---------- state ---------- */
 let files = [], stats = null, maxBytes = 0, authRequired = false, firstPaint = true;
-/* filter = file type (kind), extF = one extension ('' = any). Both are chosen from the phone's view/sort menu or the chips. */
-let view = store.get('view','grid'), filter = 'all', extF = '', sortBy = store.get('sort','new'), query = '';
+let view = store.get('view','grid'), filter = 'all', sortBy = store.get('sort','new'), query = '';
 /* WhatsApp filter: 'all' shows everything, 'wa' only files tagged "whatsapp" (chat media), 'other' hides them.
    It only has an effect (and its control only shows) while the vault holds at least one such file. */
 let srcMode = store.get('src','all'), hasWa = false;
@@ -718,19 +717,9 @@ function pool(){
   if (!hasWa || srcMode === 'all') return files;
   return files.filter(f => srcMode === 'wa' ? isWa(f) : !isWa(f));
 }
-/* [extension, count] pairs of the files that pass the WhatsApp and type filters, most common first */
-function extCounts(){
-  const m = new Map();
-  for (const f of pool()) {
-    if (filter !== 'all' && kindOf(f) !== filter) continue;
-    const e = extOf(f.name);
-    if (e) m.set(e, (m.get(e) || 0) + 1);
-  }
-  return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-}
 function visible(){
   const q = query.trim().toLowerCase();
-  let out = pool().filter(f => (filter==='all' || kindOf(f)===filter) && (!extF || extOf(f.name)===extF) && (!q || f.name.toLowerCase().includes(q) || f.mime.toLowerCase().includes(q)));
+  let out = pool().filter(f => (filter==='all' || kindOf(f)===filter) && (!q || f.name.toLowerCase().includes(q) || f.mime.toLowerCase().includes(q)));
   const by = {
     new:(a,b)=>b.created-a.created, old:(a,b)=>a.created-b.created,
     az:(a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}), za:(a,b)=>b.name.localeCompare(a.name,undefined,{numeric:true}),
@@ -771,12 +760,8 @@ function renderChips(){
   const shown = pool(), counts = {all: shown.length};
   for (const f of shown) { const k = kindOf(f); counts[k] = (counts[k]||0)+1; }
   if (filter !== 'all' && !counts[filter]) filter = 'all';
-  if (extF && !extCounts().some(([e]) => e === extF)) extF = ''; // that extension is gone (deleted, or another type is chosen)
-  /* an extension picked in the menu shows as a chip FIRST in the row (the row scrolls sideways on a phone, so the end could be off screen); tap it to clear */
-  $('#chips').replaceChildren(
-    ...(extF ? [h('button',{class:'chip on',title:'Clear extension filter','aria-label':'Clear the .'+extF+' filter',onclick:()=>{ extF=''; render(); }}, '.'+extF, ic('x'))] : []),
-    ...KINDS.filter(([k]) => k==='all' || counts[k]).map(([k,label]) =>
-      h('button',{class:'chip'+(filter===k?' on':''), onclick:()=>{ filter=k; render(); }}, label, h('small',{text:String(counts[k]||0)}))));
+  $('#chips').replaceChildren(...KINDS.filter(([k]) => k==='all' || counts[k]).map(([k,label]) =>
+    h('button',{class:'chip'+(filter===k?' on':''), onclick:()=>{ filter=k; render(); }}, label, h('small',{text:String(counts[k]||0)}))));
 }
 
 function renderBulk(){
@@ -889,7 +874,7 @@ function renderFiles(){
       h('div',{text: files.length ? 'Try a different search or filter.' : (PHONE.matches ? 'Tap the + button to upload files.' : 'Drop some files above to get started.')})));
     return;
   }
-  const key = [view, filter, extF, srcMode, sortBy, query].join('|');
+  const key = [view, filter, srcMode, sortBy, query].join('|');
   if (key !== shownKey) { shownKey = key; shownN = CHUNK; } // a new view of the list starts from the top again
   if (!HAS_IO) shownN = list.length;                        // very old browser: build everything, no fade
   const fade = HAS_IO && !REDUCE;
@@ -1452,27 +1437,12 @@ function openMenu(anchor, items){
   m.style.right = Math.max(8, innerWidth - r.right) + 'px';
 }
 $('#menuShade').onclick = closeMenu;
-/* "Type" and "Extension" are the same filters as the chips, counted over the files that pass the WhatsApp filter.
-   Extension lists the 10 most common ones of the chosen type; tapping the ticked one clears it. */
-function filterItems(){
-  const counts = {all: pool().length};
-  for (const f of pool()) { const k = kindOf(f); counts[k] = (counts[k] || 0) + 1; }
-  const exts = extCounts().slice(0, 10);
-  return [
-    {head:'Type'},
-    ...KINDS.filter(([k]) => k === 'all' || counts[k]).map(([k,l]) => ({label:l+' ('+counts[k]+')', on:filter===k, run:() => { filter = k; render(); }})),
-    ...(exts.length ? [{head:'Extension'},
-      {label:'Any extension', on:!extF, run:() => { extF = ''; render(); }},
-      ...exts.map(([e,n]) => ({label:'.'+e+' ('+n+')', on:extF===e, run:() => { extF = extF === e ? '' : e; render(); }}))] : [])
-  ];
-}
 $('#viewBtn').onclick = e => openMenu(e.currentTarget, [
   {head:'View'},
   {label:'Grid', icon:'grid', on:view==='grid', run:() => setView('grid')},
   {label:'List', icon:'list', on:view==='list', run:() => setView('list')},
   {head:'Sort'},
   ...SORTS.map(([k,l]) => ({label:l, on:sortBy===k, run:() => { sortBy = k; store.set('sort', k); $('#sort').value = k; renderFiles(); }})),
-  ...filterItems(),
   ...(hasWa ? [{head:'Show'}, ...SOURCES.map(([k,l]) => ({label:l, on:srcMode===k, run:() => setSrc(k)}))] : [])]);
 $('#moreBtn').onclick = e => {
   const dark = document.documentElement.dataset.theme === 'dark', items = [];
