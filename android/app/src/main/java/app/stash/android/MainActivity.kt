@@ -221,11 +221,13 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                if (view !== web && view !in layers) return
                 hasError = false
-                webPagerLocked = false
+                if (!isChats) webPagerLocked = false
             }
 
-            override fun onReceivedError(view: WebView, request: WebResourceError, error: WebResourceError) {
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (view !== web && view !in layers) return
                 if (request.isForMainFrame) {
                     hasError = true
                     showError("Can't reach $base\n\n${error.description}\n\nIs the server running and is this phone on the same network?")
@@ -233,6 +235,7 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                if (view !== web && view !in layers) return
                 if (!hasError) errorBox.visibility = View.GONE
                 CookieManager.getInstance().flush()
             }
