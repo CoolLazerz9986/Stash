@@ -14,6 +14,11 @@ class Prefs(ctx: Context) {
         get() = sp.getString("serverUrl", "") ?: ""
         set(v) = sp.edit().putString("serverUrl", v).apply()
 
+    /** True = run in offline Local mode (browse phone folders and local stats without connecting to the server UI). */
+    var localMode: Boolean
+        get() = sp.getBoolean("localMode", false)
+        set(v) = sp.edit().putBoolean("localMode", v).apply()
+
     /** Key the server hands to a logged-in session (GET /api/app-key). Empty if the server has no password. */
     var apiKey: String
         get() = sp.getString("apiKey", "") ?: ""
@@ -43,6 +48,11 @@ class Prefs(ctx: Context) {
     var fileTrees: Set<String>
         get() = sp.getStringSet("fileTrees", emptySet())?.toSet() ?: emptySet()
         set(v) = sp.edit().putStringSet("fileTrees", v.toSet()).apply()
+
+    /** Extra folders added in the Folders tab for local browsing (kept separate so browsing doesn't auto-backup). */
+    var browseTrees: Set<String>
+        get() = sp.getStringSet("browseTrees", emptySet())?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("browseTrees", v.toSet()).apply()
 
     /** Names of the [FileFilter.Type]s that are switched off. */
     var offTypes: Set<String>

@@ -1,3 +1,4 @@
+// Path: android/app/src/main/java/app/stash/android/SetupActivity.kt
 package app.stash.android
 
 import android.content.Intent
@@ -13,7 +14,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
-/** Asks for the server address on first launch (and when you choose "Change server"). */
+/** Asks for the server address on first launch (and when you choose "Change server"), or lets you use Local mode offline. */
 class SetupActivity : ComponentActivity() {
     private lateinit var prefs: Prefs
     private lateinit var input: EditText
@@ -33,11 +34,16 @@ class SetupActivity : ComponentActivity() {
         }
         status = Ui.muted(this).apply { visibility = View.GONE }
         connectBtn = Ui.button(this, "Connect", Ui.Kind.PRIMARY) { connect() }
+        val localBtn = Ui.button(this, "Continue in Local mode (offline)") {
+            prefs.localMode = true
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            finish()
+        }
 
         val intro = Ui.body(
             this,
             "Type the address of your Stash server. It's printed when the server starts, for example http://192.168.1.50:8080. " +
-                "Your phone has to be on the same network (or have a route to it).",
+                "Your phone has to be on the same network (or have a route to it), or use Local mode to browse phone folders offline.",
         )
         setContentView(
             Ui.page(
@@ -45,6 +51,7 @@ class SetupActivity : ComponentActivity() {
                 Ui.header(this, "Connect to your Stash", "Your own file vault"),
                 Ui.card(this, intro, input, status),
                 connectBtn,
+                localBtn,
             )
         )
     }
@@ -88,6 +95,7 @@ class SetupActivity : ComponentActivity() {
     private fun save(base: String) {
         val old = prefs.serverUrl
         if (old == base) { // nothing changed (opened from settings)
+            prefs.localMode = false
             if (old.isNotEmpty()) { finish(); return }
         } else if (old.isNotEmpty()) {
             // A different server knows nothing about what was backed up to the old one: start clean, ask to reconnect.
@@ -96,6 +104,7 @@ class SetupActivity : ComponentActivity() {
             BackupDb(this).clear()
             BackupScheduler.cancelRun(this)
         }
+        prefs.localMode = false
         prefs.serverUrl = base
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         finish()

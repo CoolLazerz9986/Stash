@@ -24,6 +24,20 @@ object StashApi {
     /** [sha256] = SHA-256 of the newest chat database the server holds ("" if none), [maxBytes] = its chat size limit. */
     data class ChatStatus(val sha256: String, val maxBytes: Long)
 
+    /** Summary of the vault on the server, built from GET /api/files for the Stats section. */
+    data class ServerStats(
+        val fileCount: Long,
+        val usedBytes: Long,
+        val diskTotal: Long,
+        val diskFree: Long,
+        val whatsappCount: Long,
+        val whatsappBytes: Long,
+        val byType: Map<FileFilter.Type, Pair<Long, Long>>,
+    )
+
+    /** Summary of the newest WhatsApp chat snapshot on the server. */
+    data class ChatSnapshotInfo(val name: String, val ts: Long, val size: Long, val chats: Int, val messages: Int)
+
     private fun conn(
         url: String,
         method: String,
@@ -52,8 +66,12 @@ object StashApi {
             fallback
         }
 
-    private fun auth(key: String): Map<String, String> =
-        if (key.isEmpty()) emptyMap() else mapOf("Authorization" to "Bearer $key")
+    /** Uses the API key when available, otherwise falls back to the WebView login cookie (matches API.md precedence). */
+    private fun auth(key: String, cookie: String? = null): Map<String, String> = when {
+        key.isNotEmpty() -> mapOf("Authorization" to "Bearer $key")
+        !cookie.isNullOrEmpty() -> mapOf("Cookie" to cookie)
+        else -> emptyMap()
+    }
 
     /** Also the "is this really a Stash server?" check used by the setup screen. */
     fun session(base: String): Session {
@@ -92,13 +110,12 @@ object StashApi {
         }
     }
 
-    /** Does the server already hold a file with this SHA-256? */
     /**
      * PUT /api/files/by-hash/<sha256>/thumb: stores a small JPEG preview for the file with that SHA-256. Best effort: the caller
      * ignores every failure, because a missing preview only means the website loads the original once.
      */
-    fun putThumb(base: String, key: String, sha256: String, jpeg: ByteArray) {
-        val c = conn("$base/api/files/by-hash/$sha256/thumb", "PUT", auth(key) + ("Content-Type" to "image/jpeg"))
+    fun putThumb(base: String, key: String, sha256: String, jpeg: ByteArray, cookie: String? = null) {
+        val c = conn("$base/api/files/by-hash/$sha256/thumb", "PUT", auth(key, cookie) + ("Content-Type" to "image/jpeg"))
         try {
             c.doOutput = true
             c.setFixedLengthStreamingMode(jpeg.size)
@@ -110,13 +127,57 @@ object StashApi {
         }
     }
 
-    fun exists(base: String, key: String, sha256: String): Boolean {
-        val c = conn("$base/api/files/by-hash/$sha256", "GET", auth(key))
+    /** Does the server already hold a file with this SHA-256? */
+    fun exists(base: String, key: String, sha256: String, cookie: String? = null): Boolean {
+        val c = conn("$base/api/files/by-hash/$sha256", "GET", auth(key, cookie))
         try {
             val code = c.responseCode
             val body = bodyOf(c)
             if (code != 200) throw ApiException(code, errorText(body, "HTTP $code"))
             return try { JSONObject(body).optBoolean("exists", false) } catch (e: JSONException) { throw ApiException(0, "Bad response from server") }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** GET /api/files -> storage stats and type/source breakdown for the Stats section. */
+    fun fetchStats(base: String, key: String, cookie: String? = null): ServerStats {
+        val c = conn("$base/api/files", "GET", auth(key, cookie))
+        try {
+            val code = c.responseCode
+            val body = bodyOf(c)
+            if (code != 200) throw ApiException(code, errorText(body, "HTTP $code"))
+            val j = try { JSONObject(body) } catch (e: JSONException) { throw ApiException(0, "Bad response from server") }
+            val st = j.optJSONObject("stats") ?: JSONObject()
+            val arr = j.optJSONArray("files")
+            val byType = LinkedHashMap<FileFilter.Type, Pair<Long, Long>>()
+            var waCount = 0L
+            var waBytes = 0L
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val f = arr.optJSONObject(i) ?: continue
+                    val name = f.optString("name", "")
+                    val mime = f.optString("mime", "")
+                    val size = f.optLong("size", 0L)
+                    val src = f.optString("source", "")
+                    if (src == "whatsapp") {
+                        waCount++
+                        waBytes += size
+                    }
+                    val t = FileFilter.typeOf(name, mime)
+                    val prev = byType[t] ?: (0L to 0L)
+                    byType[t] = (prev.first + 1L) to (prev.second + size)
+                }
+            }
+            return ServerStats(
+                fileCount = st.optLong("count", arr?.length()?.toLong() ?: 0L),
+                usedBytes = st.optLong("bytes", 0L),
+                diskTotal = st.optLong("total", 0L),
+                diskFree = st.optLong("free", 0L),
+                whatsappCount = waCount,
+                whatsappBytes = waBytes,
+                byType = byType,
+            )
         } finally {
             c.disconnect()
         }
@@ -132,6 +193,28 @@ object StashApi {
             if (code != 200) throw ApiException(code, errorText(body, "HTTP $code"))
             val j = try { JSONObject(body) } catch (e: JSONException) { throw ApiException(0, "Bad response from server") }
             return ChatStatus(j.optJSONObject("snapshot")?.optString("sha256") ?: "", j.optLong("maxBytes"))
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** GET /api/chats/status parsed for the Stats section. Returns null if there is no snapshot or server has no chat support. */
+    fun fetchChatSnapshot(base: String, key: String, cookie: String? = null): ChatSnapshotInfo? {
+        val c = conn("$base/api/chats/status", "GET", auth(key, cookie))
+        try {
+            val code = c.responseCode
+            if (code == 404) return null
+            val body = bodyOf(c)
+            if (code != 200) throw ApiException(code, errorText(body, "HTTP $code"))
+            val j = try { JSONObject(body) } catch (e: JSONException) { return null }
+            val s = j.optJSONObject("snapshot") ?: return null
+            return ChatSnapshotInfo(
+                name = s.optString("name", ""),
+                ts = s.optLong("ts", 0L),
+                size = s.optLong("size", 0L),
+                chats = s.optInt("chats", 0),
+                messages = s.optInt("messages", 0),
+            )
         } finally {
             c.disconnect()
         }
@@ -157,8 +240,9 @@ object StashApi {
         path: String = "/api/upload",
         readTimeoutMs: Int = 120_000,
         source: String = "",
+        cookie: String? = null,
     ) {
-        val headers = HashMap<String, String>(auth(key))
+        val headers = HashMap<String, String>(auth(key, cookie))
         headers["X-Filename"] = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
         headers["Content-Type"] = mime.ifEmpty { "application/octet-stream" }
         headers["X-Sha256"] = sha256

@@ -241,7 +241,12 @@ class BackupActivity : ComponentActivity() {
         updating = true
         chatSwitch.isChecked = prefs.chatEnabled
         updating = false
-        serverText.text = "Server: ${prefs.serverUrl}"
+        val srv = prefs.serverUrl.ifEmpty { "None (Local mode)" }
+        serverText.text = if (prefs.localMode && prefs.serverUrl.isNotEmpty()) {
+            "Server: $srv (app is in Local mode)"
+        } else {
+            "Server: $srv"
+        }
         scheduleButton.text = "Backup schedule: " + scheduleLabel(prefs.backupHours)
         val folders = prefs.fileTrees
         foldersButton.text = "Folders: " + if (folders.isEmpty()) "none chosen" else folders.map { treeName(it) }.sorted().joinToString(", ")
@@ -371,6 +376,7 @@ class BackupActivity : ComponentActivity() {
      */
     private fun connect() {
         val base = prefs.serverUrl
+        if (base.isEmpty()) throw IOException("Configure a server address first")
         val session = StashApi.session(base)
         if (session.api < 2) throw IOException("This server is too old: replace server.py with the updated version")
         if (session.authRequired) {
@@ -527,7 +533,7 @@ class BackupActivity : ComponentActivity() {
 
     private fun removeFolder(tree: String) {
         prefs.fileTrees = prefs.fileTrees - tree
-        if (tree != prefs.chatTree) { // chat backup may be using the same folder
+        if (tree != prefs.chatTree && tree !in prefs.browseTrees) { // chat backup or Folders tab may be using the same folder
             try {
                 contentResolver.releasePersistableUriPermission(android.net.Uri.parse(tree), Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (e: SecurityException) {

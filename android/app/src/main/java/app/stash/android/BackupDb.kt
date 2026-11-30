@@ -1,3 +1,4 @@
+// Path: android/app/src/main/java/app/stash/android/BackupDb.kt
 package app.stash.android
 
 import android.content.Context
@@ -6,8 +7,8 @@ import android.database.sqlite.SQLiteOpenHelper
 
 /**
  * Remembers which phone files are already safe on the server, so a backup run only touches new/changed files.
- * Key = MediaStore content URI; a row only counts while size + modified time still match.
- * status: "uploaded" (we sent it), "present" (server already had identical bytes), "skipped" (empty file).
+ * Key = MediaStore / SAF content URI; a row only counts while size + modified time still match.
+ * status: "uploaded" (we sent it), "present" (server already had identical bytes), "skipped" (empty file), "mismatch".
  * Files over the server's size limit are NOT recorded, so they are tried again once the limit is raised.
  */
 class BackupDb(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "backup.db", null, 2) {
@@ -40,6 +41,14 @@ class BackupDb(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "backup.
 
     fun count(): Long =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM items", null).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+
+    fun countsByStatus(): Map<String, Long> {
+        val out = LinkedHashMap<String, Long>()
+        readableDatabase.rawQuery("SELECT status, COUNT(*) FROM items GROUP BY status", null).use { c ->
+            while (c.moveToNext()) out[c.getString(0)] = c.getLong(1)
+        }
+        return out
+    }
 
     fun clear() {
         writableDatabase.execSQL("DELETE FROM items")

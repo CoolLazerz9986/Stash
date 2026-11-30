@@ -2,11 +2,13 @@
 package app.stash.android
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -41,23 +43,33 @@ import java.net.UnknownHostException
 import kotlin.math.abs
 
 /**
- * Hosts the Stash website (served by your own server) in a WebView and adds what a browser tab can't do.
+ * Hosts the 3 main sections of Stash in a swipeable [SectionPager] with a native [BottomNavBar]:
+ *   0 = Folders ([FoldersView], left)
+ *   1 = Stash Vault (WebView host for `/` + layered `/chats`, middle, default)
+ *   2 = Stats ([StatsView], right)
  *
- * Pages: the files page lives in [web] and stays alive for the whole session. Every further page (Chats, then one open
- * chat) is another WebView in [layers], stacked on top. Sliding between them is done here, natively (View.translationX
- * on the render thread, like any Android app), instead of with CSS inside one WebView that is also loading and
- * rendering a page. The same goes for going back: while a page is on top, Back (button, system gesture or the swipe from
- * the left edge) is handled only here, one page per step, and never asks the web page.
+ * Also manages Online vs Local mode: if no server is set up or the server is unreachable, the user can switch to
+ * Local mode and keep using Folders and Stats offline instead of being locked out of the app.
  */
 class MainActivity : ComponentActivity() {
     private lateinit var prefs: Prefs
+    private lateinit var db: BackupDb
+    private lateinit var pager: SectionPager
+    private lateinit var bottomBar: BottomNavBar
+    private lateinit var foldersView: FoldersView
+    private lateinit var statsView: StatsView
+
     private lateinit var web: WebView
     private lateinit var stack: Stack
     private lateinit var errorBox: LinearLayout
     private lateinit var errorText: TextView
+    private lateinit var localBox: LinearLayout
+    private lateinit var localSubText: TextView
+
     private val layers = ArrayList<WebView>() // pages on top of the files page, last = the one showing
     private var moving = false // a page slide is running
     private var backDragging = false // the system back gesture is dragging the top page
+    @Volatile private var webPagerLocked = false // set by index.html while a viewer/dialog/chips drag is active
     private var base = ""
     private var hasError = false
     private var loadToken = 0
@@ -67,6 +79,13 @@ class MainActivity : ComponentActivity() {
         val cb = fileCallback
         fileCallback = null
         cb?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+    }
+
+    private val addFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null && ::foldersView.isInitialized) {
+            foldersView.addPickedFolder(uri)
+            statsView.refresh()
+        }
     }
 
     /**
@@ -113,7 +132,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
-        if (prefs.serverUrl.isEmpty()) {
+        db = BackupDb(this)
+        if (prefs.serverUrl.isEmpty() && !prefs.localMode) {
             startActivity(Intent(this, SetupActivity::class.java))
             finish()
             return
@@ -122,6 +142,19 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (moving) return // a slide is running; the next press counts
+                if (pager.current == 0) {
+                    if (foldersView.goBack()) return
+                    selectSection(1, true)
+                    return
+                }
+                if (pager.current == 2) {
+                    selectSection(1, true)
+                    return
+                }
+                if (prefs.localMode || hasError) {
+                    moveTaskToBack(true)
+                    return
+                }
                 // Only reached on the files page (pageBack takes over while a page is on top):
                 // 1) close the website's open dialog / menu / search / selection, 2) leave the app.
                 web.evaluateJavascript(
@@ -134,8 +167,16 @@ class MainActivity : ComponentActivity() {
         })
         // added last, so it is asked first whenever it is enabled
         onBackPressedDispatcher.addCallback(this, pageBack)
-        load("/", true)
-        if (intent.getStringExtra(EXTRA_PATH) == "/chats") openPage("/chats", false)
+
+        if (intent.getStringExtra(EXTRA_PATH) == "/chats" && prefs.serverUrl.isNotEmpty()) {
+            prefs.localMode = false
+        }
+        if (prefs.localMode || prefs.serverUrl.isEmpty()) {
+            showLocalVault()
+        } else {
+            load("/", true)
+            if (intent.getStringExtra(EXTRA_PATH) == "/chats") openPage("/chats", false)
+        }
     }
 
     /** Started again with a page to show (the "Open chats" button on the backup screen). */
@@ -143,7 +184,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val path = intent.getStringExtra(EXTRA_PATH)
-        if (path == "/chats" && ::web.isInitialized) openPage("/chats", false)
+        if (path == "/chats" && ::web.isInitialized && prefs.serverUrl.isNotEmpty()) {
+            selectSection(1, false)
+            if (prefs.localMode) setLocalMode(false)
+            openPage("/chats", false)
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -177,9 +222,10 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 hasError = false
+                webPagerLocked = false
             }
 
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            override fun onReceivedError(view: WebView, request: WebResourceError, error: WebResourceError) {
                 if (request.isForMainFrame) {
                     hasError = true
                     showError("Can't reach $base\n\n${error.description}\n\nIs the server running and is this phone on the same network?")
@@ -232,29 +278,178 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildUi() {
+        val p = Ui.pal(this)
+        Ui.applySystemBars(this, p.panel)
+
         web = newWebView(false)
 
-        errorText = TextView(this).apply { textSize = 16f; gravity = Gravity.CENTER }
+        errorText = Ui.body(this).apply { textSize = 16f; gravity = Gravity.CENTER }
         errorBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(24), dp(24), dp(24))
-            setBackgroundColor(Ui.themeBackground(this@MainActivity))
+            setBackgroundColor(p.bg)
             visibility = View.GONE
             addView(errorText)
             addView(Ui.gap(this@MainActivity, 16))
-            addView(Ui.button(this@MainActivity, "Try again") { load() })
+            addView(Ui.button(this@MainActivity, "Try again", Ui.Kind.PRIMARY) { load() })
+            addView(Ui.button(this@MainActivity, "Switch to Local mode") { setLocalMode(true) })
             addView(Ui.button(this@MainActivity, "Change server") {
                 startActivity(Intent(this@MainActivity, SetupActivity::class.java))
             })
         }
 
+        localSubText = Ui.muted(this).apply { gravity = Gravity.CENTER }
+        localBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            setBackgroundColor(p.bg)
+            visibility = View.GONE
+            val card = Ui.card(
+                this@MainActivity,
+                LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(Ui.iconView(this@MainActivity, Ui.NavIcon.PHONE, 22, p.warn).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) }
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = "Local mode"
+                        textSize = 20f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(p.ink)
+                    })
+                },
+                Ui.body(
+                    this@MainActivity,
+                    "Stash Vault is paused while in Local mode. Swipe left for Folders or right for Stats.",
+                ),
+                localSubText,
+                Ui.button(this@MainActivity, "Go Online", Ui.Kind.PRIMARY) { setLocalMode(false) },
+                Ui.button(this@MainActivity, "Browse phone folders") { selectSection(0, true) },
+                Ui.button(this@MainActivity, "Phone backup & settings") {
+                    startActivity(Intent(this@MainActivity, BackupActivity::class.java))
+                },
+                Ui.gap(this@MainActivity, 2),
+            )
+            addView(card)
+        }
+
         stack = Stack(this).apply {
-            setBackgroundColor(Ui.themeBackground(this@MainActivity))
+            setBackgroundColor(p.bg)
             addView(web)
             addView(errorBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(localBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
-        setContentView(stack)
+
+        foldersView = FoldersView(
+            act = this,
+            prefs = prefs,
+            db = db,
+            onPickFolder = { addFolderPicker.launch(null) },
+            onModeClick = { showModeDialog() },
+            onUploadDone = { statsView.refresh(fetchRemote = !prefs.localMode) },
+        )
+
+        statsView = StatsView(
+            act = this,
+            prefs = prefs,
+            db = db,
+            onModeClick = { showModeDialog() },
+            onOpenBackup = { startActivity(Intent(this, BackupActivity::class.java)) },
+            onOpenChats = {
+                if (!prefs.localMode && prefs.serverUrl.isNotEmpty()) {
+                    selectSection(1, true)
+                    openPage("/chats", true)
+                }
+            },
+            onGoToVault = { selectSection(1, true) },
+        )
+
+        pager = SectionPager(this, initialPage = 1).apply {
+            isSwipeLocked = { layers.isNotEmpty() || moving || webPagerLocked }
+            setPages(foldersView, stack, statsView)
+            onPageChanged = { idx ->
+                bottomBar.setSelected(idx)
+                if (idx == 0) foldersView.refresh()
+                else if (idx == 2) statsView.refresh(fetchRemote = !prefs.localMode && prefs.serverUrl.isNotEmpty())
+            }
+        }
+
+        bottomBar = BottomNavBar(this) { idx ->
+            selectSection(idx, true)
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(p.bg)
+            addView(pager, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(bottomBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        setContentView(root)
+    }
+
+    private fun selectSection(index: Int, animate: Boolean) {
+        if (index != 1 && layers.isNotEmpty()) removeAllPages()
+        pager.select(index, animate)
+        bottomBar.setSelected(index)
+        if (index == 0) foldersView.refresh()
+        else if (index == 2) statsView.refresh(fetchRemote = !prefs.localMode && prefs.serverUrl.isNotEmpty())
+    }
+
+    // ---------------------------------------------------------------- Online / Local mode
+
+    private fun showModeDialog() {
+        val hasServer = prefs.serverUrl.isNotEmpty()
+        val options = arrayOf(
+            if (hasServer) "Online mode (${prefs.serverUrl})" else "Online mode (set up server)",
+            "Local mode (offline, phone only)",
+            "Change / configure server",
+        )
+        val checked = if (prefs.localMode || !hasServer) 1 else 0
+        val d = AlertDialog.Builder(this)
+            .setTitle("App mode")
+            .setSingleChoiceItems(options, checked) { dialog, which ->
+                dialog.dismiss()
+                when (which) {
+                    0 -> setLocalMode(false)
+                    1 -> setLocalMode(true)
+                    2 -> startActivity(Intent(this, SetupActivity::class.java))
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+        Ui.styleDialog(d)
+    }
+
+    private fun setLocalMode(local: Boolean) {
+        if (!local && prefs.serverUrl.isEmpty()) {
+            startActivity(Intent(this, SetupActivity::class.java))
+            return
+        }
+        prefs.localMode = local
+        if (local) {
+            showLocalVault()
+        } else {
+            localBox.visibility = View.GONE
+            load("/", false)
+        }
+        foldersView.refreshMode()
+        statsView.refresh(fetchRemote = !local)
+    }
+
+    private fun showLocalVault() {
+        hasError = false
+        errorBox.visibility = View.GONE
+        removeAllPages()
+        if (::web.isInitialized) web.stopLoading()
+        localSubText.text = if (prefs.serverUrl.isEmpty()) {
+            "No server configured yet. Tap Go Online to connect to a Stash server."
+        } else {
+            "Saved server: ${prefs.serverUrl}"
+        }
+        localBox.visibility = View.VISIBLE
     }
 
     // ---------------------------------------------------------------- page slides
@@ -276,7 +471,7 @@ class MainActivity : ComponentActivity() {
      * [animate] = false just puts it there (app start, "Open chats").
      */
     private fun openPage(path: String, animate: Boolean = true) {
-        if (moving || !::web.isInitialized) return
+        if (moving || !::web.isInitialized || prefs.localMode) return
         if (path == "/chats" && layers.isNotEmpty()) return // already open
         val under = layers.lastOrNull() ?: web
         val c = newWebView(true)
@@ -334,7 +529,7 @@ class MainActivity : ComponentActivity() {
 
     private fun removeAllPages() {
         while (layers.isNotEmpty()) removePage(layers.last())
-        web.translationX = 0f
+        if (::web.isInitialized) web.translationX = 0f
     }
 
     /** Both pages follow the finger: the top one by [dx], the one under it by a fraction of it (parallax). */
@@ -419,7 +614,11 @@ class MainActivity : ComponentActivity() {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val c = layers.lastOrNull()
-            if (!dragging || c == null) return false
+            if (!dragging || c == null) {
+                end()
+                moving = false
+                return false
+            }
             vt?.addMovement(e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_MOVE -> drag(c, e.x - downX)
@@ -440,13 +639,6 @@ class MainActivity : ComponentActivity() {
 
     // ----------------------------------------------------------------
 
-    /**
-     * Android's file picker remembers the last folder an app browsed. Once the user has picked the WhatsApp folder for
-     * the chat backup (BackupActivity / WaSource.pickerStart), every later "Upload" would open there. So the website's
-     * chooser names its own start folder (the phone's main storage). Only the chat folder picker starts in WhatsApp.
-     * It is an OPEN_DOCUMENT request because that is the action EXTRA_INITIAL_URI is documented for; the type,
-     * "multiple" flag and OPENABLE category from the WebView's own intent are kept.
-     */
     private fun startAtStorageRoot(intent: Intent) {
         intent.action = Intent.ACTION_OPEN_DOCUMENT
         intent.putExtra(
@@ -468,16 +660,15 @@ class MainActivity : ComponentActivity() {
         else -> e.message ?: "Could not connect"
     }
 
-    /**
-     * Loads the files page ([path] "/"). Other pages are not loaded here: they are opened by [openPage]. A reload
-     * ("Try again", a changed address) closes them first; the first load at app start ([keepChats]) leaves one that was just opened.
-     * The server is checked first with the app's own 8-second connect timeout (StashApi.session): if it does not
-     * answer, the error screen shows at once instead of after the WebView's own (very long) give-up time.
-     */
     private fun load(path: String = "/", keepChats: Boolean = false) {
         base = prefs.serverUrl
+        if (base.isEmpty()) {
+            showLocalVault()
+            return
+        }
         hasError = false
         errorBox.visibility = View.GONE
+        localBox.visibility = View.GONE
         val server = base
         val target = server + (if (path.startsWith("/")) path else "/")
         val token = ++loadToken
@@ -489,9 +680,9 @@ class MainActivity : ComponentActivity() {
                 friendly(e)
             }
             runOnUiThread {
-                if (isFinishing || isDestroyed || token != loadToken) return@runOnUiThread // a newer load took over
+                if (isFinishing || isDestroyed || token != loadToken || prefs.localMode) return@runOnUiThread
                 if (problem == null) {
-                    if (!keepChats) { removeAllPages(); moving = false; backDragging = false } // a fresh load starts from the files page
+                    if (!keepChats) { removeAllPages(); moving = false; backDragging = false }
                     web.loadUrl(target)
                 } else {
                     hasError = true
@@ -507,14 +698,16 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (!::web.isInitialized) return
         val url = prefs.serverUrl
-        if (url.isEmpty()) {
+        if (url.isEmpty() && !prefs.localMode) {
             startActivity(Intent(this, SetupActivity::class.java))
             finish()
+        } else if (prefs.localMode) {
+            showLocalVault()
         } else if (url != base || hasError) {
-            // address changed in settings, or we come back (e.g. from "Change server" with the same address) while the
-            // "Can't reach" screen is still showing: check again instead of leaving the old error on screen
             load()
         }
+        foldersView.refresh()
+        statsView.refresh(fetchRemote = !prefs.localMode && url.isNotEmpty() && pager.current == 2)
     }
 
     override fun onPause() {
@@ -524,6 +717,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (::foldersView.isInitialized) foldersView.destroy()
+        if (::statsView.isInitialized) statsView.destroy()
         layers.forEach { it.destroy() }
         if (::web.isInitialized) web.destroy()
         super.onDestroy()
@@ -546,20 +741,21 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { startActivity(Intent(this@MainActivity, BackupActivity::class.java)) }
         }
 
-        /**
-         * A page asks for another page ("/chats", or "/chats?c=ID&n=NAME&g=1" for one chat): slide it in.
-         * The query may hold what encodeURIComponent leaves alone ( ! ' ( ) * ), so a chat named "Mom's (home)" opens too.
-         */
         @JavascriptInterface
         fun openPage(path: String) {
             if (!Regex("^/chats(\\?[A-Za-z0-9%=&_.~!'()*-]{0,600})?$").matches(path)) return
             runOnUiThread { this@MainActivity.openPage(path) }
         }
 
-        /** The top page asks to leave: slide it out. */
         @JavascriptInterface
         fun closePage() {
             runOnUiThread { this@MainActivity.closePage() }
+        }
+
+        /** Locks the outer 3-section horizontal swipe while a WebView dialog viewer or horizontal chip bar is active. */
+        @JavascriptInterface
+        fun lockPager(locked: Boolean) {
+            webPagerLocked = locked
         }
     }
 
