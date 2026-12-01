@@ -51,6 +51,9 @@ class FoldersView(
     private var sortKey = "az"      // same keys as the website's sort menu: new old az za big small
     private var kindFilter = "all"   // same file types as the website's chips
     private var extFilter = ""       // one extension, "" = any
+    private var lastTotal = 0                                  // what the current folder holds, for the Sort & filter menu
+    private var lastKindCounts: Map<String, Int> = emptyMap()
+    private var lastExts: List<Pair<String, Int>> = emptyList()
     private var query = ""
     private var loading = false
     private var loadToken = 0
@@ -60,7 +63,7 @@ class FoldersView(
     private val backBtn = Ui.iconView(act, Ui.NavIcon.BACK, 20, Ui.pal(act).ink)
     private val titleView = Ui.title(act, "Folders")
     private val pathText = Ui.muted(act, "Phone folders")
-    private val sortBtn = Ui.button(act, "Sort", Ui.Kind.SECONDARY) { sortDialog() }
+    private val sortBtn = Ui.button(act, "Sort & filter", Ui.Kind.SECONDARY) { filterMenu() }
     private val chipRow = LinearLayout(act).apply { orientation = HORIZONTAL }
     private val chipScroll = HorizontalScrollView(act).apply {
         isHorizontalScrollBarEnabled = false
@@ -106,7 +109,8 @@ class FoldersView(
 
         searchField = Ui.field(act, "Search folders/files").apply {
             setSingleLine(true)
-            layoutParams = LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = act.dp(8) }
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            layoutParams = LayoutParams(0, act.dp(44), 1f).apply { marginEnd = act.dp(8) } // same height as the buttons next to it
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -123,9 +127,9 @@ class FoldersView(
             setPadding(act.dp(16), act.dp(4), act.dp(16), act.dp(8))
             addView(searchField)
             addView(sortBtn.apply {
-                layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = act.dp(8) }
+                layoutParams = LayoutParams(WRAP_CONTENT, act.dp(44)).apply { marginEnd = act.dp(8) }
             })
-            addView(addBtn.apply { layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT) })
+            addView(addBtn.apply { layoutParams = LayoutParams(WRAP_CONTENT, act.dp(44)) })
         }
 
         val scroll = ScrollView(act).apply {
@@ -235,6 +239,36 @@ class FoldersView(
         return compareByDescending<WaEntry> { it.dir }.then(body)
     }
 
+    /** The website's view menu without Grid, List and Show: one row each for Sort, Type and Extension, each showing the current choice. */
+    private fun filterMenu() {
+        val kindName = Kinds.ORDER.firstOrNull { it.first == kindFilter }?.second ?: "All"
+        val rows = ArrayList<Pair<String, () -> Unit>>()
+        rows.add("Sort: ${sorts.firstOrNull { it.first == sortKey }?.second ?: "Name A\u2013Z"}" to { sortDialog() })
+        if (lastTotal > 0) rows.add("Type: $kindName" to { typeDialog() })
+        if (lastExts.isNotEmpty()) rows.add("Extension: ${if (extFilter.isEmpty()) "Any" else ".$extFilter"}" to { extDialog(lastExts) })
+        val d = AlertDialog.Builder(act)
+            .setTitle("Sort & filter")
+            .setItems(Array(rows.size) { rows[it].first }) { _, which -> rows[which].second() }
+            .setNegativeButton("Close", null)
+            .show()
+        Ui.styleDialog(d)
+    }
+
+    private fun typeDialog() {
+        val kinds = Kinds.ORDER.filter { (lastKindCounts[it.first] ?: 0) > 0 }
+        val labels = arrayOf("All ($lastTotal)") + kinds.map { "${it.second} (${lastKindCounts[it.first]})" }
+        val d = AlertDialog.Builder(act)
+            .setTitle("Type")
+            .setSingleChoiceItems(labels, kinds.indexOfFirst { it.first == kindFilter } + 1) { dlg, which ->
+                kindFilter = if (which == 0) "all" else kinds[which - 1].first
+                dlg.dismiss()
+                render()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+        Ui.styleDialog(d)
+    }
+
     private fun sortDialog() {
         val d = AlertDialog.Builder(act)
             .setTitle("Sort")
@@ -256,7 +290,7 @@ class FoldersView(
         val labels = arrayOf("Any extension") + shown.map { ".${it.first} (${it.second})" }
         val d = AlertDialog.Builder(act)
             .setTitle("Extension")
-            .setSingleChoiceItems(labels, 0) { dlg, which ->
+            .setSingleChoiceItems(labels, shown.indexOfFirst { it.first == extFilter } + 1) { dlg, which ->
                 extFilter = if (which == 0) "" else shown[which - 1].first
                 dlg.dismiss()
                 render()
@@ -367,6 +401,9 @@ class FoldersView(
         addBtn.visibility = if (stack.isEmpty()) View.VISIBLE else View.GONE
         sortBtn.visibility = if (stack.isEmpty()) View.GONE else View.VISIBLE
         chipScroll.visibility = View.GONE // shown again below once the folder's files are known
+        lastTotal = 0
+        lastKindCounts = emptyMap()
+        lastExts = emptyList()
 
         listContainer.removeAllViews()
 
@@ -400,6 +437,9 @@ class FoldersView(
         val extCounts = ofKind.map { FileFilter.extension(it.name) }.filter { it.isNotEmpty() }
             .groupingBy { it }.eachCount().toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
         if (extFilter.isNotEmpty() && extCounts.none { it.first == extFilter }) extFilter = ""
+        lastTotal = files.size
+        lastKindCounts = kindCounts
+        lastExts = extCounts
         renderChips(p, files.size, kindCounts, extCounts)
 
         // a type or extension only matches files, so folders hide while one is chosen; the search text matches both
