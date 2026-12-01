@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.text.Editable
@@ -17,6 +18,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.CookieManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -68,17 +70,49 @@ class FoldersView(
     private val chipScroll = HorizontalScrollView(act).apply {
         isHorizontalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
-        // The row starts and ends where the list below does (16 dp in from the screen edge) and fades out there, toward
-        // the side that has more chips; Android only draws a fade on a side that can still scroll.
-        isHorizontalFadingEdgeEnabled = true
-        setFadingEdgeLength(act.dp(28))
         setPadding(0, 0, 0, act.dp(8))
+        addView(chipRow)
+    }
+
+    /** One strip of background colour that fades to nothing, drawn over the end of the chip row (like the website's mask). */
+    private fun fadeStrip(fromLeft: Boolean): View {
+        val bg = Ui.pal(act).bg
+        val clear = bg and 0x00FFFFFF
+        return View(act).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                if (fromLeft) intArrayOf(bg, clear) else intArrayOf(clear, bg),
+            )
+            alpha = 0f
+            layoutParams = FrameLayout.LayoutParams(act.dp(28), MATCH_PARENT, if (fromLeft) Gravity.START else Gravity.END)
+                .apply { bottomMargin = act.dp(8) } // the row's own bottom padding stays unfaded
+        }
+    }
+    private val fadeL = fadeStrip(true)
+    private val fadeR = fadeStrip(false)
+
+    /**
+     * The chip row sits exactly where the list below does (16 dp in from each screen edge) and is clipped there, so the
+     * fade is at those edges and not at the screen edge. Each strip shows only on the side that has more chips, and
+     * grows smoothly as you scroll away from the end.
+     */
+    private val chipBox = FrameLayout(act).apply {
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             marginStart = act.dp(16)
             marginEnd = act.dp(16)
         }
         visibility = View.GONE
-        addView(chipRow)
+        addView(chipScroll, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(fadeL)
+        addView(fadeR)
+    }
+
+    private fun updateChipFade() {
+        val f = act.dp(28).toFloat()
+        val max = (chipRow.width - chipScroll.width).coerceAtLeast(0).toFloat()
+        val x = chipScroll.scrollX.toFloat()
+        fadeL.alpha = (x / f).coerceIn(0f, 1f)
+        fadeR.alpha = ((max - x) / f).coerceIn(0f, 1f)
     }
     private val addBtn = Ui.button(act, "+ Add", Ui.Kind.PRIMARY) { onPickFolder() }
     private val searchField: EditText
@@ -149,7 +183,10 @@ class FoldersView(
 
         addView(headerRow)
         addView(controlsRow)
-        addView(chipScroll)
+        chipScroll.setOnScrollChangeListener { _, _, _, _, _ -> updateChipFade() }
+        chipScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateChipFade() }
+        chipRow.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateChipFade() } // chips rebuilt or resized
+        addView(chipBox)
         addView(scroll)
         refreshMode()
         render()
@@ -311,10 +348,10 @@ class FoldersView(
     private fun renderChips(p: Ui.Palette, total: Int, counts: Map<String, Int>, exts: List<Pair<String, Int>>) {
         chipRow.removeAllViews()
         if (total == 0) {
-            chipScroll.visibility = View.GONE
+            chipBox.visibility = View.GONE
             return
         }
-        chipScroll.visibility = View.VISIBLE
+        chipBox.visibility = View.VISIBLE
         fun chip(label: String, on: Boolean, onClick: () -> Unit) {
             chipRow.addView(TextView(act).apply {
                 text = label
@@ -407,7 +444,7 @@ class FoldersView(
         }
         addBtn.visibility = if (stack.isEmpty()) View.VISIBLE else View.GONE
         sortBtn.visibility = if (stack.isEmpty()) View.GONE else View.VISIBLE
-        chipScroll.visibility = View.GONE // shown again below once the folder's files are known
+        chipBox.visibility = View.GONE // shown again below once the folder's files are known
         lastTotal = 0
         lastKindCounts = emptyMap()
         lastExts = emptyList()
