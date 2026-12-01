@@ -309,6 +309,8 @@ dialog::backdrop{background:rgba(8,10,16,.6);backdrop-filter:blur(3px)}
   .toolbar{flex-wrap:nowrap;gap:8px;margin-bottom:10px}
   .chips{flex-wrap:nowrap;overflow-x:auto;min-width:0;padding:2px 0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .chips::-webkit-scrollbar{display:none}
+  /* the row fades out toward the side that has more chips instead of being cut off; --fl / --fr (px) are set by chipFade() and are 0 at the ends */
+  .chips{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 var(--fl,0px),#000 calc(100% - var(--fr,0px)),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 var(--fl,0px),#000 calc(100% - var(--fr,0px)),transparent 100%)}
   .chip{flex:none;min-height:38px;padding:6px 14px;font-size:14px}
   #sort,#srcSel,.seg{display:none}
   #viewBtn{flex:none}
@@ -777,7 +779,17 @@ function renderChips(){
     ...(extF ? [h('button',{class:'chip on',title:'Clear extension filter','aria-label':'Clear the .'+extF+' filter',onclick:()=>{ extF=''; render(); }}, '.'+extF, ic('x'))] : []),
     ...KINDS.filter(([k]) => k==='all' || counts[k]).map(([k,label]) =>
       h('button',{class:'chip'+(filter===k?' on':''), onclick:()=>{ filter=k; render(); }}, label, h('small',{text:String(counts[k]||0)}))));
+  chipFade();
 }
+/* The chip row scrolls sideways on a phone: its edges fade out smoothly (28 px, growing as you scroll away from an end) where
+   there are more chips, and not at all at the start or end. The row ends where the file list below it ends, so the fade lines up with it. */
+function chipFade(){
+  const c = $('#chips'), max = c.scrollWidth - c.clientWidth, x = c.scrollLeft, F = 28;
+  c.style.setProperty('--fl', Math.min(F, Math.max(0, x)) + 'px');
+  c.style.setProperty('--fr', Math.min(F, Math.max(0, max - x)) + 'px');
+}
+$('#chips').addEventListener('scroll', chipFade, {passive:true});
+addEventListener('resize', chipFade);
 
 function renderBulk(){
   const b = $('#bulk');

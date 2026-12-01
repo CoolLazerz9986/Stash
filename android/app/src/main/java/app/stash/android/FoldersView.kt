@@ -68,8 +68,15 @@ class FoldersView(
     private val chipScroll = HorizontalScrollView(act).apply {
         isHorizontalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
-        clipToPadding = false
-        setPadding(act.dp(16), 0, act.dp(16), act.dp(8))
+        // The row starts and ends where the list below does (16 dp in from the screen edge) and fades out there, toward
+        // the side that has more chips; Android only draws a fade on a side that can still scroll.
+        isHorizontalFadingEdgeEnabled = true
+        setFadingEdgeLength(act.dp(28))
+        setPadding(0, 0, 0, act.dp(8))
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            marginStart = act.dp(16)
+            marginEnd = act.dp(16)
+        }
         visibility = View.GONE
         addView(chipRow)
     }
