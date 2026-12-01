@@ -74,6 +74,8 @@ class FoldersView(
         addView(chipRow)
     }
 
+    private val CHIP_H = act.dp(34)
+
     /** One strip of background colour that fades to nothing, drawn over the end of the chip row (like the website's mask). */
     private fun fadeStrip(fromLeft: Boolean): View {
         val bg = Ui.pal(act).bg
@@ -84,8 +86,9 @@ class FoldersView(
                 if (fromLeft) intArrayOf(bg, clear) else intArrayOf(clear, bg),
             )
             alpha = 0f
-            layoutParams = FrameLayout.LayoutParams(act.dp(28), MATCH_PARENT, if (fromLeft) Gravity.START else Gravity.END)
-                .apply { bottomMargin = act.dp(8) } // the row's own bottom padding stays unfaded
+            // A fixed height, the same as a chip's. NOT match_parent: in a wrap_content box that made the box as tall as the
+            // whole screen and squeezed the file list below it down to nothing.
+            layoutParams = FrameLayout.LayoutParams(act.dp(28), CHIP_H, if (fromLeft) Gravity.START else Gravity.END)
         }
     }
     private val fadeL = fadeStrip(true)
@@ -364,7 +367,7 @@ class FoldersView(
                     act, Ui.shape(act, if (on) p.accentSoft else p.panel, if (on) p.accent else p.line, 99), 99,
                     (p.ink and 0x00FFFFFF) or 0x1A000000,
                 )
-                layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = act.dp(6) }
+                layoutParams = LayoutParams(WRAP_CONTENT, CHIP_H).apply { marginEnd = act.dp(6) }
                 setOnClickListener { onClick() }
             })
         }
