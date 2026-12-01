@@ -443,6 +443,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showLocalVault() {
+        webPagerLocked = false // Local mode has no page to own the swipe: never keep the sections locked from the last one
         hasError = false
         errorBox.visibility = View.GONE
         removeAllPages()
@@ -488,13 +489,16 @@ class MainActivity : ComponentActivity() {
             return
         }
         moving = true
+        var done = false
+        val finish = { if (!done) { done = true; moving = false } }
+        stack.postDelayed({ finish() }, 280L + 250L) // a cancelled animation never runs its end action: do not stay "moving" for ever
         c.translationX = w
         c.post { // after the new view has been laid out, so the first frame of the slide is not spent on building it
             val ms = 280L
             val ease = DecelerateInterpolator(1.6f)
             under.animate().translationX(-w * parallax).setDuration(ms).setInterpolator(ease).withLayer().start()
             c.animate().translationX(0f).setDuration(ms).setInterpolator(ease).withLayer()
-                .withEndAction { moving = false }.start()
+                .withEndAction { finish() }.start()
         }
     }
 
@@ -513,12 +517,18 @@ class MainActivity : ComponentActivity() {
         val ms = (baseMs * remaining.coerceIn(0.35f, 1f)).toLong()
         val ease = DecelerateInterpolator(1.4f)
         moving = true
+        var done = false
+        val finish = {
+            if (!done) {
+                done = true
+                moving = false
+                if (!open && c in layers) removePage(c)
+            }
+        }
+        stack.postDelayed({ finish() }, ms + 200L) // same safety net as in openPage
         under.animate().translationX(if (open) -w * parallax else 0f).setDuration(ms).setInterpolator(ease).withLayer().start()
         c.animate().translationX(if (open) 0f else w).setDuration(ms).setInterpolator(ease).withLayer()
-            .withEndAction {
-                moving = false
-                if (!open) removePage(c)
-            }.start()
+            .withEndAction { finish() }.start()
     }
 
     private fun removePage(c: WebView) {
@@ -533,6 +543,8 @@ class MainActivity : ComponentActivity() {
     private fun removeAllPages() {
         while (layers.isNotEmpty()) removePage(layers.last())
         if (::web.isInitialized) web.translationX = 0f
+        moving = false // nothing is left to slide
+        backDragging = false
     }
 
     /** Both pages follow the finger: the top one by [dx], the one under it by a fraction of it (parallax). */
@@ -651,6 +663,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showError(message: String) {
+        webPagerLocked = false // the page behind this screen is not what the finger is on
         errorText.text = message
         errorBox.visibility = View.VISIBLE
     }

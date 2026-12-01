@@ -17,6 +17,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.CookieManager
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -29,7 +30,7 @@ import java.util.concurrent.Executors
 /**
  * Section 0 (left of Stash): Local folder browsing via SAF.
  * Works offline in Local mode and online in Online mode. Lists folders from [Prefs.browseTrees] and [Prefs.fileTrees],
- * lets you navigate subfolders, filter by name, open files locally, see backup status ([BackupDb]), and upload a file
+ * lets you navigate subfolders, search and filter (same type chips, extension and sort as the Stash section), open files locally, see backup status ([BackupDb]), and upload a file
  * straight to Stash when online.
  */
 class FoldersView(
@@ -47,7 +48,9 @@ class FoldersView(
     private val exec = Executors.newSingleThreadExecutor()
     private val stack = ArrayList<Crumb>() // empty = root folder list
     private var entries: List<WaEntry> = emptyList()
-    private var sortByDate = false
+    private var sortKey = "az"      // same keys as the website's sort menu: new old az za big small
+    private var kindFilter = "all"   // same file types as the website's chips
+    private var extFilter = ""       // one extension, "" = any
     private var query = ""
     private var loading = false
     private var loadToken = 0
@@ -57,7 +60,16 @@ class FoldersView(
     private val backBtn = Ui.iconView(act, Ui.NavIcon.BACK, 20, Ui.pal(act).ink)
     private val titleView = Ui.title(act, "Folders")
     private val pathText = Ui.muted(act, "Phone folders")
-    private val sortBtn = Ui.button(act, "Name", Ui.Kind.SECONDARY) { toggleSort() }
+    private val sortBtn = Ui.button(act, "Sort", Ui.Kind.SECONDARY) { sortDialog() }
+    private val chipRow = LinearLayout(act).apply { orientation = HORIZONTAL }
+    private val chipScroll = HorizontalScrollView(act).apply {
+        isHorizontalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
+        clipToPadding = false
+        setPadding(act.dp(16), 0, act.dp(16), act.dp(8))
+        visibility = View.GONE
+        addView(chipRow)
+    }
     private val addBtn = Ui.button(act, "+ Add", Ui.Kind.PRIMARY) { onPickFolder() }
     private val searchField: EditText
     private val listContainer = LinearLayout(act).apply { orientation = VERTICAL }
@@ -92,7 +104,7 @@ class FoldersView(
             addView(modeSlot)
         }
 
-        searchField = Ui.field(act, "Filter this folder…").apply {
+        searchField = Ui.field(act, "Search folders/files").apply {
             setSingleLine(true)
             layoutParams = LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = act.dp(8) }
             addTextChangedListener(object : TextWatcher {
@@ -126,6 +138,7 @@ class FoldersView(
 
         addView(headerRow)
         addView(controlsRow)
+        addView(chipScroll)
         addView(scroll)
         refreshMode()
         render()
@@ -155,8 +168,7 @@ class FoldersView(
     fun goBack(): Boolean {
         if (stack.isEmpty()) return false
         stack.removeAt(stack.lastIndex)
-        query = ""
-        searchField.setText("")
+        resetFilters()
         if (stack.isEmpty()) {
             entries = emptyList()
             loadError = ""
@@ -171,10 +183,120 @@ class FoldersView(
         exec.shutdownNow()
     }
 
-    private fun toggleSort() {
-        sortByDate = !sortByDate
-        sortBtn.text = if (sortByDate) "Newest" else "Name"
-        render()
+    /** Back to "no search, no type, no extension" (sort stays): a new folder starts clean. */
+    private fun resetFilters() {
+        query = ""
+        searchField.setText("")
+        kindFilter = "all"
+        extFilter = ""
+    }
+
+    /** File types, named and grouped like the website's chips (index.html EXT / kindOf). */
+    private object Kinds {
+        val ORDER = listOf(
+            "image" to "Images", "video" to "Video", "audio" to "Audio", "doc" to "Documents",
+            "data" to "Data", "code" to "Code", "archive" to "Archives", "other" to "Other",
+        )
+        private val BY_EXT: Map<String, String> = buildMap {
+            fun add(kind: String, list: String) = list.split(' ').forEach { put(it, kind) }
+            add("image", "png jpg jpeg gif webp svg bmp ico avif heic tif tiff")
+            add("video", "mp4 mkv mov avi webm m4v wmv flv")
+            add("audio", "mp3 wav flac ogg m4a aac opus wma")
+            add("doc", "pdf doc docx odt rtf txt md ppt pptx odp epub pages key")
+            add("data", "json csv tsv xml yaml yml sql db sqlite sqlite3 parquet ndjson xls xlsx ods ini toml log")
+            add("archive", "zip tar gz tgz bz2 xz 7z rar zst iso")
+            add("code", "py js ts jsx tsx html css sh c h cpp go rs java kt rb php lua swift")
+        }
+
+        fun of(name: String, mime: String): String = when {
+            mime.startsWith("image/") -> "image"
+            mime.startsWith("video/") -> "video"
+            mime.startsWith("audio/") -> "audio"
+            else -> BY_EXT[FileFilter.extension(name)] ?: "other"
+        }
+    }
+
+    private val sorts = listOf(
+        "new" to "Newest first", "old" to "Oldest first", "az" to "Name A\u2013Z",
+        "za" to "Name Z\u2013A", "big" to "Largest first", "small" to "Smallest first",
+    )
+
+    /** Folders always first, then the chosen sort. */
+    private fun comparator(): Comparator<WaEntry> {
+        val byName = compareBy<WaEntry> { it.name.lowercase() }
+        val body: Comparator<WaEntry> = when (sortKey) {
+            "new" -> compareByDescending<WaEntry> { it.modified }.then(byName)
+            "old" -> compareBy<WaEntry> { it.modified }.then(byName)
+            "za" -> byName.reversed()
+            "big" -> compareByDescending<WaEntry> { it.size }.then(byName)
+            "small" -> compareBy<WaEntry> { it.size }.then(byName)
+            else -> byName
+        }
+        return compareByDescending<WaEntry> { it.dir }.then(body)
+    }
+
+    private fun sortDialog() {
+        val d = AlertDialog.Builder(act)
+            .setTitle("Sort")
+            .setSingleChoiceItems(
+                Array(sorts.size) { sorts[it].second },
+                sorts.indexOfFirst { it.first == sortKey }.coerceAtLeast(0),
+            ) { dlg, which ->
+                sortKey = sorts[which].first
+                dlg.dismiss()
+                render()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+        Ui.styleDialog(d)
+    }
+
+    private fun extDialog(exts: List<Pair<String, Int>>) {
+        val shown = exts.take(20)
+        val labels = arrayOf("Any extension") + shown.map { ".${it.first} (${it.second})" }
+        val d = AlertDialog.Builder(act)
+            .setTitle("Extension")
+            .setSingleChoiceItems(labels, 0) { dlg, which ->
+                extFilter = if (which == 0) "" else shown[which - 1].first
+                dlg.dismiss()
+                render()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+        Ui.styleDialog(d)
+    }
+
+    /** The type chips, like the website's: All plus the types present (with counts); a chosen extension shows first, tap to clear. */
+    private fun renderChips(p: Ui.Palette, total: Int, counts: Map<String, Int>, exts: List<Pair<String, Int>>) {
+        chipRow.removeAllViews()
+        if (total == 0) {
+            chipScroll.visibility = View.GONE
+            return
+        }
+        chipScroll.visibility = View.VISIBLE
+        fun chip(label: String, on: Boolean, onClick: () -> Unit) {
+            chipRow.addView(TextView(act).apply {
+                text = label
+                textSize = 13.5f
+                gravity = Gravity.CENTER
+                setTextColor(if (on) p.accent else p.ink)
+                if (on) setTypeface(null, Typeface.BOLD)
+                setPadding(act.dp(14), act.dp(7), act.dp(14), act.dp(7))
+                background = Ui.pressable(
+                    act, Ui.shape(act, if (on) p.accentSoft else p.panel, if (on) p.accent else p.line, 99), 99,
+                    (p.ink and 0x00FFFFFF) or 0x1A000000,
+                )
+                layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = act.dp(6) }
+                setOnClickListener { onClick() }
+            })
+        }
+        if (extFilter.isNotEmpty()) chip(".$extFilter  \u2715", true) { extFilter = ""; render() }
+        chip("All  $total", kindFilter == "all") { kindFilter = "all"; render() }
+        for ((k, label) in Kinds.ORDER) {
+            val n = counts[k] ?: 0
+            if (n > 0) chip("$label  $n", kindFilter == k) { kindFilter = k; render() }
+        }
+        if (extFilter.isEmpty() && exts.isNotEmpty()) chip("Extension\u2026", false) { extDialog(exts) }
     }
 
     private fun treeLabel(tree: String): String =
@@ -192,16 +314,14 @@ class FoldersView(
         val tree = Uri.parse(rf.treeText)
         stack.clear()
         stack.add(Crumb(tree, DocumentsContract.getTreeDocumentId(tree), rf.label))
-        query = ""
-        searchField.setText("")
+        resetFilters()
         loadCurrent()
     }
 
     private fun openSubfolder(entry: WaEntry) {
         val top = stack.lastOrNull() ?: return
         stack.add(Crumb(top.tree, entry.id, entry.name))
-        query = ""
-        searchField.setText("")
+        resetFilters()
         loadCurrent()
     }
 
@@ -246,6 +366,7 @@ class FoldersView(
         }
         addBtn.visibility = if (stack.isEmpty()) View.VISIBLE else View.GONE
         sortBtn.visibility = if (stack.isEmpty()) View.GONE else View.VISIBLE
+        chipScroll.visibility = View.GONE // shown again below once the folder's files are known
 
         listContainer.removeAllViews()
 
@@ -270,20 +391,40 @@ class FoldersView(
         }
 
         val q = query.lowercase()
-        val filtered = entries
-            .filter { !it.name.startsWith(".") && (q.isEmpty() || it.name.lowercase().contains(q)) }
-            .sortedWith(
-                compareByDescending<WaEntry> { it.dir }.let { cmp ->
-                    if (sortByDate) cmp.thenByDescending { it.modified }.thenBy { it.name.lowercase() }
-                    else cmp.thenBy { it.name.lowercase() }
-                }
-            )
+        val visible = entries.filter { !it.name.startsWith(".") }
+        val files = visible.filter { !it.dir }
+        val kindCounts = HashMap<String, Int>()
+        for (f in files) kindCounts.merge(Kinds.of(f.name, f.mime), 1, Int::plus)
+        if (kindFilter != "all" && (kindCounts[kindFilter] ?: 0) == 0) kindFilter = "all"
+        val ofKind = if (kindFilter == "all") files else files.filter { Kinds.of(it.name, it.mime) == kindFilter }
+        val extCounts = ofKind.map { FileFilter.extension(it.name) }.filter { it.isNotEmpty() }
+            .groupingBy { it }.eachCount().toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+        if (extFilter.isNotEmpty() && extCounts.none { it.first == extFilter }) extFilter = ""
+        renderChips(p, files.size, kindCounts, extCounts)
+
+        // a type or extension only matches files, so folders hide while one is chosen; the search text matches both
+        val typed = kindFilter != "all" || extFilter.isNotEmpty()
+        val filtered = visible
+            .filter { e ->
+                (q.isEmpty() || e.name.lowercase().contains(q)) &&
+                    (!typed || (!e.dir &&
+                        (kindFilter == "all" || Kinds.of(e.name, e.mime) == kindFilter) &&
+                        (extFilter.isEmpty() || FileFilter.extension(e.name) == extFilter)))
+            }
+            .sortedWith(comparator())
 
         if (filtered.isEmpty()) {
             listContainer.addView(
                 Ui.card(
                     act,
-                    Ui.muted(act, if (q.isNotEmpty()) "No files or folders match \"$query\"." else "This folder is empty."),
+                    Ui.muted(
+                        act,
+                        when {
+                            q.isNotEmpty() -> "No files or folders match \"$query\"."
+                            typed -> "No files of that type here."
+                            else -> "This folder is empty."
+                        },
+                    ),
                 )
             )
             return

@@ -9,6 +9,9 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.graphics.Rect
+import android.webkit.WebView
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.animation.DecelerateInterpolator
@@ -27,6 +30,9 @@ class SectionPager(ctx: Context, initialPage: Int = 1) : FrameLayout(ctx) {
     private val pages = ArrayList<View>(3)
     private var downX = 0f
     private var downY = 0f
+    private var downRawX = 0f
+    private var downRawY = 0f
+    private var settleId = 0
     private var dragDx = 0f
     private var tracking = false
     private var dragging = false
@@ -127,41 +133,81 @@ class SectionPager(ctx: Context, initialPage: Int = 1) : FrameLayout(ctx) {
                     tracking = true
                     downX = e.x
                     downY = e.y
+                    downRawX = e.rawX
+                    downRawY = e.rawY
                     vt = VelocityTracker.obtain().also { it.addMovement(e) }
                 }
             }
             MotionEvent.ACTION_MOVE -> if (tracking && !dragging) {
-                vt?.addMovement(e)
-                val dx = e.x - downX
-                val dy = e.y - downY
-                if (abs(dy) > slop && abs(dy) > abs(dx)) {
-                    tracking = false
-                } else if (abs(dx) > slop && abs(dx) > abs(dy) * 1.15f) {
-                    // The page may have asked for the lock after this touch began (its touchstart arrives a moment
-                    // after ACTION_DOWN), so ask again now: a viewer or the scrolling chips own the sideways drag.
-                    if (isSwipeLocked()) {
-                        tracking = false
-                        return false
-                    }
-                    // At outer edges, let system Back gesture (left edge on page 0) pass through untouched.
-                    if ((current == 0 && dx > 0f) || (current == 2 && dx < 0f)) {
-                        tracking = false
-                        return false
-                    }
-                    dragging = true
-                    downX = e.x // avoid a jump after crossing slop
-                    showAllForMove()
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    return true
-                }
+                if (considerDrag(e)) return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endTouch()
         }
         return false
     }
 
+    /**
+     * Looks at a move while a touch is being tracked: a mostly-vertical move ends the tracking, a mostly-sideways one
+     * starts the section drag. Returns true if the drag started. Used both while a child owns the touch
+     * ([onInterceptTouchEvent]) and when no child does ([onTouchEvent]).
+     */
+    private fun considerDrag(e: MotionEvent): Boolean {
+        vt?.addMovement(e)
+        val dx = e.x - downX
+        val dy = e.y - downY
+        if (abs(dy) > slop && abs(dy) > abs(dx)) {
+            tracking = false
+        } else if (abs(dx) > slop && abs(dx) > abs(dy) * 1.15f) {
+            // The page may have asked for the lock after this touch began (its touchstart arrives a moment
+            // after ACTION_DOWN), so ask again now: a viewer or the scrolling chips own the sideways drag.
+            if (isSwipeLocked()) {
+                tracking = false
+                return false
+            }
+            // A native list under the finger that can still scroll sideways (e.g. the Folders type chips) keeps the drag.
+            if (scrollsSideways(pages[current], downRawX, downRawY, if (dx < 0f) 1 else -1)) {
+                tracking = false
+                return false
+            }
+            // At outer edges, let system Back gesture (left edge on page 0) pass through untouched.
+            if ((current == 0 && dx > 0f) || (current == 2 && dx < 0f)) {
+                tracking = false
+                return false
+            }
+            dragging = true
+            downX = e.x // avoid a jump after crossing slop
+            showAllForMove()
+            parent?.requestDisallowInterceptTouchEvent(true)
+            return true
+        }
+        return false
+    }
+
+    /** True if the view under the raw point [x],[y] (or a parent of it) can still scroll sideways in [dir]. WebViews decide for themselves, through the lock. */
+    private fun scrollsSideways(v: View, x: Float, y: Float, dir: Int): Boolean {
+        if (v is WebView || v.visibility != View.VISIBLE) return false
+        val r = Rect()
+        if (!v.getGlobalVisibleRect(r) || !r.contains(x.toInt(), y.toInt())) return false
+        if (v.canScrollHorizontally(dir)) return true
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) if (scrollsSideways(v.getChildAt(i), x, y, dir)) return true
+        }
+        return false
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (!dragging || pages.size < 3) return false
+        if (pages.size < 3) return false
+        if (!dragging) {
+            // Nobody under the finger took this touch (an empty part of the Local-mode or error screen, a blank page), and
+            // Android then stops asking onInterceptTouchEvent, so the swipe has to be recognised here. Without this a
+            // section swipe only worked when the finger happened to start on a button or a scrolling list.
+            if (!tracking) return false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> considerDrag(e)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endTouch()
+            }
+            return tracking || dragging
+        }
         vt?.addMovement(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
@@ -200,6 +246,20 @@ class SectionPager(ctx: Context, initialPage: Int = 1) : FrameLayout(ctx) {
         val remaining = abs((target * w - (target * w - dragDx)) / w).coerceIn(0.35f, 1f)
         val ms = (240f * remaining).toLong().coerceIn(120L, 260L)
         var finished = 0
+        val id = ++settleId
+        var done = false
+        // One way to finish. A cancelled animation never runs its end action, which used to leave "animating" stuck on
+        // (no more swiping until a tab was tapped), so a timer finishes the settle too, unless a newer one took over.
+        val finishAll = {
+            if (!done && id == settleId) {
+                done = true
+                animating = false
+                dragDx = 0f
+                positionIdle()
+                if (notify) onPageChanged(current)
+            }
+        }
+        postDelayed({ finishAll() }, ms + 150L)
         for ((i, p) in pages.withIndex()) {
             val endX = (i - target) * w
             p.animate()
@@ -209,12 +269,7 @@ class SectionPager(ctx: Context, initialPage: Int = 1) : FrameLayout(ctx) {
                 .withLayer()
                 .withEndAction {
                     finished++
-                    if (finished == pages.size) {
-                        animating = false
-                        dragDx = 0f
-                        positionIdle()
-                        if (notify) onPageChanged(current)
-                    }
+                    if (finished == pages.size) finishAll()
                 }
                 .start()
         }
