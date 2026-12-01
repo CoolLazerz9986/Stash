@@ -1288,6 +1288,21 @@ function tableOf(rows){
     h('thead',{}, h('tr',{}, h('th',{text:'#'}), pad(rows[0]).map(c => h('th',{text:c,title:c})))),
     h('tbody',{}, rows.slice(1).map((r,i) => h('tr',{}, h('td',{text:String(i+1)}), pad(r).map(c => h('td',{text:c,title:c}))))));
 }
+/* Android app: the app swipes between its three sections. While the viewer or a dialog is open, or a finger is on the
+   filter chips (when they scroll sideways), the page owns the sideways swipe, so tell the app to keep its own swipe off. */
+if (window.StashApp && StashApp.lockPager) {
+  let chipsDown = false, locked = null;
+  const syncLock = () => {
+    const l = chipsDown || $('#viewer').open || $('#dlg').open;
+    if (l !== locked) { locked = l; try { StashApp.lockPager(l); } catch (e) {} }
+  };
+  const mo = new MutationObserver(syncLock);   // watches the dialogs' "open" flag, however they were opened or closed
+  for (const id of ['#viewer', '#dlg']) mo.observe($(id), {attributes:true, attributeFilter:['open']});
+  const chipBar = $('#chips');
+  chipBar.addEventListener('touchstart', () => { chipsDown = chipBar.scrollWidth > chipBar.clientWidth + 1; syncLock(); }, {passive:true});
+  for (const ev of ['touchend', 'touchcancel']) chipBar.addEventListener(ev, () => { chipsDown = false; syncLock(); }, {passive:true});
+  syncLock();
+}
 $('#viewer').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 $('#viewer').addEventListener('close', () => { vToken++; clearTimeout(vStep); vStep = 0; for (const im of vCache.values()) if (!im.complete) im.removeAttribute('src'); vCache.clear(); $('#viewer').classList.remove('bare'); $('#viewer').replaceChildren(); });
 

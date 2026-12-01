@@ -137,6 +137,12 @@ class SectionPager(ctx: Context, initialPage: Int = 1) : FrameLayout(ctx) {
                 if (abs(dy) > slop && abs(dy) > abs(dx)) {
                     tracking = false
                 } else if (abs(dx) > slop && abs(dx) > abs(dy) * 1.15f) {
+                    // The page may have asked for the lock after this touch began (its touchstart arrives a moment
+                    // after ACTION_DOWN), so ask again now: a viewer or the scrolling chips own the sideways drag.
+                    if (isSwipeLocked()) {
+                        tracking = false
+                        return false
+                    }
                     // At outer edges, let system Back gesture (left edge on page 0) pass through untouched.
                     if ((current == 0 && dx > 0f) || (current == 2 && dx < 0f)) {
                         tracking = false
