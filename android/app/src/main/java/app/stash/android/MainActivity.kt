@@ -6,12 +6,14 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.view.Gravity
 import android.view.MotionEvent
@@ -30,6 +32,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.BackEventCompat
@@ -63,6 +66,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var stack: Stack
     private lateinit var errorBox: LinearLayout
     private lateinit var errorText: TextView
+    private lateinit var loadingBox: LinearLayout // "Connecting…" screen over the files page while the server is being reached
+    private lateinit var loadingText: TextView
     private lateinit var localBox: LinearLayout
     private lateinit var localSubText: TextView
 
@@ -237,6 +242,7 @@ class MainActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 if (view !== web && view !in layers) return
                 if (!hasError) errorBox.visibility = View.GONE
+                if (view === web) hideLoading()
                 CookieManager.getInstance().flush()
             }
         }
@@ -302,6 +308,23 @@ class MainActivity : ComponentActivity() {
             })
         }
 
+        loadingText = Ui.muted(this).apply { gravity = Gravity.CENTER }
+        loadingBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            setBackgroundColor(p.bg)
+            visibility = View.GONE
+            isClickable = true // swallow touches so the blank page underneath is not poked while loading
+            addView(ProgressBar(this@MainActivity).apply {
+                isIndeterminate = true
+                indeterminateTintList = ColorStateList.valueOf(p.accent)
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            })
+            addView(Ui.gap(this@MainActivity, 14))
+            addView(loadingText)
+        }
+
         localSubText = Ui.muted(this).apply { gravity = Gravity.CENTER }
         localBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -343,6 +366,7 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(p.bg)
             addView(web)
             addView(errorBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(loadingBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(localBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
 
@@ -446,6 +470,7 @@ class MainActivity : ComponentActivity() {
         webPagerLocked = false // Local mode has no page to own the swipe: never keep the sections locked from the last one
         hasError = false
         errorBox.visibility = View.GONE
+        hideLoading()
         removeAllPages()
         if (::web.isInitialized) web.stopLoading()
         localSubText.text = if (prefs.serverUrl.isEmpty()) {
@@ -664,8 +689,26 @@ class MainActivity : ComponentActivity() {
 
     private fun showError(message: String) {
         webPagerLocked = false // the page behind this screen is not what the finger is on
+        hideLoading()
         errorText.text = message
-        errorBox.visibility = View.VISIBLE
+        if (errorBox.visibility != View.VISIBLE) {
+            errorBox.visibility = View.VISIBLE
+            Ui.fadeIn(errorBox, riseDp = 0)
+        }
+    }
+
+    /** Shows the spinner right away (after a 120 ms grace so a quick reload does not flash it). */
+    private fun showLoading(server: String) {
+        loadingText.text = "Connecting to $server…"
+        if (loadingBox.visibility != View.VISIBLE) {
+            loadingBox.visibility = View.VISIBLE
+            Ui.fadeIn(loadingBox, delayMs = 120L, riseDp = 0)
+        }
+    }
+
+    private fun hideLoading() {
+        loadingBox.animate().cancel()
+        loadingBox.visibility = View.GONE
     }
 
     /** Same wording as the setup screen, so an unreachable server reads the same everywhere. */
@@ -685,6 +728,8 @@ class MainActivity : ComponentActivity() {
         hasError = false
         errorBox.visibility = View.GONE
         localBox.visibility = View.GONE
+        showLoading(base)
+        val startedAt = SystemClock.uptimeMillis()
         val server = base
         val target = server + (if (path.startsWith("/")) path else "/")
         val token = ++loadToken
@@ -701,9 +746,14 @@ class MainActivity : ComponentActivity() {
                     if (!keepChats) { removeAllPages(); moving = false; backDragging = false }
                     web.loadUrl(target)
                 } else {
-                    hasError = true
-                    web.stopLoading()
-                    showError("Can't reach $server\n\n$problem\n\nIs the server running and is this phone on the same network?")
+                    // keep the spinner up for at least 0.7 s, so "Try again" visibly tries instead of looking like nothing happened
+                    val wait = (700L - (SystemClock.uptimeMillis() - startedAt)).coerceAtLeast(0L)
+                    stack.postDelayed({
+                        if (isFinishing || isDestroyed || token != loadToken || prefs.localMode) return@postDelayed
+                        hasError = true
+                        web.stopLoading()
+                        showError("Can't reach $server\n\n$problem\n\nIs the server running and is this phone on the same network?")
+                    }, wait)
                 }
             }
         }.start()
