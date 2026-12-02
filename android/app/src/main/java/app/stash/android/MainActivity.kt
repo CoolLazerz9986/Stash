@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
     private var hasError = false
     private var loadToken = 0
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var chooserDialog: AlertDialog? = null // the "Upload from…" menu, while it is open
 
     private val chooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val cb = fileCallback
@@ -268,15 +269,23 @@ class MainActivity : ComponentActivity() {
                     Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                         .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 }
-                startAtStorageRoot(intent)
-                return try {
-                    chooser.launch(intent)
-                    true
-                } catch (e: ActivityNotFoundException) {
-                    fileCallback = null
-                    callback.onReceiveValue(null)
-                    false
+                chooserDialog?.dismiss()
+                val folders = selectedFolders()
+                if (folders.isEmpty()) {
+                    launchChooser(intent, null)
+                    return true
                 }
+                // a menu first: any folder (the system picker from the top) or straight into one of the folders chosen in the app
+                val names = arrayOf("Choose from all storage") + folders.map { it.first }.toTypedArray()
+                val d = AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Upload from…")
+                    .setItems(names) { _, which -> launchChooser(intent, if (which == 0) null else folders[which - 1].second) }
+                    .setOnCancelListener { cancelChooser() }
+                    .create()
+                chooserDialog = d
+                d.show()
+                Ui.styleDialog(d)
+                return true
             }
         }
 
@@ -685,13 +694,41 @@ class MainActivity : ComponentActivity() {
 
     // ----------------------------------------------------------------
 
-    private fun startAtStorageRoot(intent: Intent) {
+    /** [start] = a folder to open the picker in; null = the top of the phone's storage (so it does not reopen in the WhatsApp folder). */
+    private fun startAtStorageRoot(intent: Intent, start: Uri? = null) {
         intent.action = Intent.ACTION_OPEN_DOCUMENT
         intent.putExtra(
             DocumentsContract.EXTRA_INITIAL_URI,
-            DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:"),
+            start ?: DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:"),
         )
     }
+
+    private fun launchChooser(intent: Intent, start: Uri?) {
+        startAtStorageRoot(intent, start)
+        try {
+            chooser.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            cancelChooser()
+        }
+    }
+
+    private fun cancelChooser() {
+        val cb = fileCallback
+        fileCallback = null
+        cb?.onReceiveValue(null)
+    }
+
+    /** The folders picked in the app (backup folders and Folders-tab folders), as name to the folder's own address. */
+    private fun selectedFolders(): List<Pair<String, Uri>> =
+        (prefs.fileTrees + prefs.browseTrees).distinct().mapNotNull { t ->
+            try {
+                val tree = Uri.parse(t)
+                val label = Uri.decode(t).substringAfterLast(':').substringAfterLast('/').ifEmpty { "Storage root" }
+                label to DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            } catch (e: Exception) {
+                null
+            }
+        }.sortedBy { it.first.lowercase() }
 
     private fun showError(message: String) {
         webPagerLocked = false // the page behind this screen is not what the finger is on
@@ -807,6 +844,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        chooserDialog?.dismiss()
         if (::foldersView.isInitialized) foldersView.destroy()
         if (::statsView.isInitialized) statsView.destroy()
         layers.forEach { it.destroy() }
