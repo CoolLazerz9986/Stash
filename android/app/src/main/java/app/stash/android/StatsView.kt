@@ -116,13 +116,17 @@ class StatsView(
         orientation = VERTICAL
         setBackgroundColor(p.bg)
 
-        val refreshBtn = LinearLayout(act).apply {
+        // three-dot menu; more actions will be added to this list later
+        val moreBtn = LinearLayout(act).apply {
             gravity = Gravity.CENTER
             setPadding(act.dp(8), act.dp(8), act.dp(8), act.dp(8))
             background = Ui.pressable(act, Ui.shape(act, p.panel, p.line, 10), 10, (p.ink and 0x00FFFFFF) or 0x22000000)
-            addView(Ui.iconView(act, Ui.NavIcon.REFRESH, 18, p.ink))
+            addView(Ui.iconView(act, Ui.NavIcon.MORE, 18, p.ink))
             layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = act.dp(8) }
-            setOnClickListener { refresh(fetchRemote = true) }
+            contentDescription = "More"
+            setOnClickListener {
+                Ui.popupMenu(this, listOf("Refresh" to { refresh(fetchRemote = true) }))
+            }
         }
 
         val headerRow = LinearLayout(act).apply {
@@ -135,7 +139,7 @@ class StatsView(
                 addView(Ui.title(act, "Stats"))
                 addView(Ui.muted(act, "Vault & phone overview").apply { setPadding(0, 0, 0, 0) })
             })
-            addView(refreshBtn)
+            addView(moreBtn)
             addView(modeSlot)
         }
 
@@ -150,7 +154,7 @@ class StatsView(
         body.addView(phoneSlot)
         body.addView(storageSlot)
         addView(headerRow)
-        addView(scroll)
+        addView(PullRefresh(act, scroll) { refresh(fetchRemote = true) }.apply { layoutParams = LayoutParams(MATCH_PARENT, 0, 1f) })
         refresh(fetchRemote = !prefs.localMode && prefs.serverUrl.isNotEmpty())
     }
 

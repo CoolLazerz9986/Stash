@@ -28,6 +28,7 @@ import android.widget.FrameLayout
 import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Switch
@@ -87,7 +88,7 @@ object Ui {
 
     enum class NavIcon {
         FOLDER, VAULT, STATS, FILE, IMAGE, VIDEO, AUDIO, DOC, ARCHIVE,
-        BACK, PLUS, REFRESH, UPLOAD, CHECK, CLOUD, PHONE, SLIDERS, CHAT
+        BACK, PLUS, REFRESH, UPLOAD, CHECK, CLOUD, PHONE, SLIDERS, CHAT, MORE
     }
 
     private class VectorDrawable(
@@ -205,6 +206,11 @@ object Ui {
                     p.moveTo(10f, 8f); p.lineTo(14f, 8f)
                     p.moveTo(18f, 16f); p.lineTo(22f, 16f)
                 }
+                NavIcon.MORE -> { // three dots, one above the other
+                    p.addCircle(12f, 5f, 1.2f, Path.Direction.CW)
+                    p.addCircle(12f, 12f, 1.2f, Path.Direction.CW)
+                    p.addCircle(12f, 19f, 1.2f, Path.Direction.CW)
+                }
                 NavIcon.CHAT -> {
                     p.moveTo(21f, 15f); p.lineTo(21f, 5f); p.lineTo(3f, 5f); p.lineTo(3f, 21f)
                     p.lineTo(7f, 17f); p.lineTo(21f, 17f)
@@ -267,6 +273,34 @@ object Ui {
         v.translationY = v.context.dp(riseDp).toFloat()
         v.animate().alpha(1f).translationY(0f).setStartDelay(delayMs).setDuration(200)
             .setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /** A small dropdown under [anchor]: one row per item, in the app's colours. Tapping a row closes it and runs the action. */
+    fun popupMenu(anchor: View, items: List<Pair<String, () -> Unit>>) {
+        val c = anchor.context
+        val p = pal(c)
+        val col = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(c.dp(6), c.dp(6), c.dp(6), c.dp(6))
+        }
+        val w = PopupWindow(col, WRAP_CONTENT, WRAP_CONTENT, true)
+        w.setBackgroundDrawable(shape(c, p.panel, p.line, 12))
+        w.elevation = c.dp(8).toFloat()
+        for ((label, run) in items) {
+            col.addView(TextView(c).apply {
+                text = label
+                textSize = 15f
+                setTextColor(p.ink)
+                minWidth = c.dp(180)
+                setPadding(c.dp(14), c.dp(12), c.dp(14), c.dp(12))
+                background = pressable(c, shape(c, Color.TRANSPARENT, null, 8), 8, (p.ink and 0x00FFFFFF) or 0x22000000)
+                setOnClickListener {
+                    w.dismiss()
+                    run()
+                }
+            })
+        }
+        w.showAsDropDown(anchor, 0, c.dp(4), Gravity.END)
     }
 
     /** A thin endless progress bar for "loading" cards. */

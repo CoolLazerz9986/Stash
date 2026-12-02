@@ -197,7 +197,7 @@ class FoldersView(
         chipScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateChipFade() }
         chipRow.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateChipFade() } // chips rebuilt or resized
         addView(chipBox)
-        addView(scroll)
+        addView(PullRefresh(act, scroll) { refresh() }.apply { layoutParams = LayoutParams(MATCH_PARENT, 0, 1f) })
         refreshMode()
         render()
     }
