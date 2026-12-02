@@ -10,6 +10,7 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -237,6 +238,11 @@ class MainActivity : ComponentActivity() {
                     hasError = true
                     showError("Can't reach $base\n\n${error.description}\n\nIs the server running and is this phone on the same network?")
                 }
+            }
+
+            /** The page is on screen: drop the "Connecting…" screen now, not when every last image has loaded (onPageFinished). */
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                if (view === web && !hasError) hideLoading()
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -733,30 +739,48 @@ class MainActivity : ComponentActivity() {
         val server = base
         val target = server + (if (path.startsWith("/")) path else "/")
         val token = ++loadToken
+        var settled = false // UI thread only: the first of "answer", "no network" or "deadline" wins, the rest are ignored
+        fun fail(problem: String) {
+            if (settled) return
+            settled = true
+            // keep the spinner up for at least 0.5 s, so "Try again" visibly tries instead of looking like nothing happened
+            val wait = (500L - (SystemClock.uptimeMillis() - startedAt)).coerceAtLeast(0L)
+            stack.postDelayed({
+                if (isFinishing || isDestroyed || token != loadToken || prefs.localMode) return@postDelayed
+                hasError = true
+                web.stopLoading()
+                showError("Can't reach $server\n\n$problem\n\nIs the server running and is this phone on the same network?")
+            }, wait)
+        }
+        if (!hasNetwork()) { // Wi-Fi and mobile data both off: nothing to wait for
+            fail("No network connection.")
+            return
+        }
+        // Hard stop. The check below has its own timeouts, but the HTTP stack may retry a dead connection and take far longer.
+        stack.postDelayed({ if (token == loadToken) fail("Timed out.") }, CHECK_DEADLINE_MS)
         Thread {
             val problem: String? = try {
-                StashApi.session(server)
+                StashApi.session(server, 5_000) // gives up sooner than the setup screen
                 null
             } catch (e: Exception) {
                 friendly(e)
             }
             runOnUiThread {
-                if (isFinishing || isDestroyed || token != loadToken || prefs.localMode) return@runOnUiThread
+                if (isFinishing || isDestroyed || token != loadToken || prefs.localMode || settled) return@runOnUiThread
                 if (problem == null) {
+                    settled = true
                     if (!keepChats) { removeAllPages(); moving = false; backDragging = false }
                     web.loadUrl(target)
                 } else {
-                    // keep the spinner up for at least 0.7 s, so "Try again" visibly tries instead of looking like nothing happened
-                    val wait = (700L - (SystemClock.uptimeMillis() - startedAt)).coerceAtLeast(0L)
-                    stack.postDelayed({
-                        if (isFinishing || isDestroyed || token != loadToken || prefs.localMode) return@postDelayed
-                        hasError = true
-                        web.stopLoading()
-                        showError("Can't reach $server\n\n$problem\n\nIs the server running and is this phone on the same network?")
-                    }, wait)
+                    fail(problem)
                 }
             }
         }.start()
+    }
+
+    private fun hasNetwork(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        return try { cm.activeNetwork != null } catch (e: SecurityException) { true }
     }
 
     override fun onResume() {
@@ -828,5 +852,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Intent extra: which page of the server to open ("/chats"). */
         const val EXTRA_PATH = "path"
+
+        /** The server check is cut off after this long, whatever the HTTP stack is doing (it has its own 5 s timeouts underneath). */
+        private const val CHECK_DEADLINE_MS = 6_000L
     }
 }
