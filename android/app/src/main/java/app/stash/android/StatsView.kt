@@ -2,12 +2,17 @@
 package app.stash.android
 
 import android.app.Activity
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.graphics.Typeface
 import android.os.Environment
 import android.os.StatFs
 import android.text.format.Formatter
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.CookieManager
@@ -45,6 +50,67 @@ class StatsView(
         setPadding(act.dp(16), act.dp(6), act.dp(16), act.dp(24))
     }
 
+    /** One holder per card. A card that changes size grows or shrinks inside its holder instead of popping (see [swap]). */
+    private fun slot() = LinearLayout(act).apply {
+        orientation = VERTICAL
+        clipChildren = true
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+    }
+    private val connSlot = slot()
+    private val serverSlot = slot()
+    private val phoneSlot = slot()
+    private val storageSlot = slot()
+    private val growing = HashMap<View, ValueAnimator>()
+
+    /**
+     * Puts [next] in [holder]. If it is taller or shorter than what was there (say "Loading…" becoming the full stats), the
+     * holder's height slides to the new size while the new content fades in, and the cards below move with it.
+     * Same size: replaced at once, so a plain refresh does not flicker. The first fill never animates.
+     */
+    private fun swap(holder: LinearLayout, next: View) {
+        growing.remove(holder)?.cancel()
+        val old = holder.height
+        holder.removeAllViews()
+        holder.addView(next)
+        val lp = holder.layoutParams
+        lp.height = WRAP_CONTENT
+        if (old <= 0 || holder.width <= 0 || !holder.isLaidOut) {
+            holder.layoutParams = lp
+            return
+        }
+        val m = next.layoutParams as ViewGroup.MarginLayoutParams
+        next.measure(
+            View.MeasureSpec.makeMeasureSpec(holder.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val target = next.measuredHeight + m.topMargin + m.bottomMargin
+        if (kotlin.math.abs(target - old) < act.dp(2)) {
+            holder.layoutParams = lp
+            return
+        }
+        Ui.fadeIn(next, riseDp = 0)
+        lp.height = old
+        holder.layoutParams = lp
+        val a = ValueAnimator.ofInt(old, target)
+        a.duration = 260
+        a.interpolator = DecelerateInterpolator()
+        a.addUpdateListener {
+            lp.height = it.animatedValue as Int
+            holder.layoutParams = lp
+        }
+        a.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (growing[holder] === a) {
+                    growing.remove(holder)
+                    lp.height = WRAP_CONTENT
+                    holder.layoutParams = lp
+                }
+            }
+        })
+        growing[holder] = a
+        a.start()
+    }
+
     init {
         val p = Ui.pal(act)
         orientation = VERTICAL
@@ -79,6 +145,10 @@ class StatsView(
             addView(body)
         }
 
+        body.addView(connSlot)
+        body.addView(serverSlot)
+        body.addView(phoneSlot)
+        body.addView(storageSlot)
         addView(headerRow)
         addView(scroll)
         refresh(fetchRemote = !prefs.localMode && prefs.serverUrl.isNotEmpty())
@@ -101,6 +171,7 @@ class StatsView(
     }
 
     fun destroy() {
+        growing.values.toList().forEach { it.cancel() }
         exec.shutdownNow()
     }
 
@@ -165,12 +236,11 @@ class StatsView(
 
     private fun render() {
         val p = Ui.pal(act)
-        body.removeAllViews()
 
         // ---- Mode & connection card ----
         val modeLabel = if (prefs.localMode) "Local mode (offline)" else "Online mode"
         val serverLabel = prefs.serverUrl.ifEmpty { "Not configured" }
-        body.addView(
+        swap(connSlot,
             Ui.card(
                 act,
                 heading("Connection"),
@@ -185,14 +255,14 @@ class StatsView(
         if (!prefs.localMode && prefs.serverUrl.isNotEmpty()) {
             val st = serverStats
             if (loadingServer && st == null) {
-                body.addView(Ui.card(act, heading("Stash Server"), Ui.muted(act, "Loading server stats…")))
+                swap(serverSlot, Ui.card(act, heading("Stash Server"), Ui.muted(act, "Loading server stats…"), Ui.busyBar(act)))
             } else if (serverError.isNotEmpty()) {
                 val btn = if (serverError.contains("Log in", ignoreCase = true)) {
                     Ui.button(act, "Go to Stash login", Ui.Kind.PRIMARY) { onGoToVault() }
                 } else {
                     Ui.button(act, "Retry") { fetchServerStats() }
                 }
-                body.addView(Ui.card(act, heading("Stash Server"), Ui.muted(act, serverError), btn, Ui.gap(act, 2)))
+                swap(serverSlot, Ui.card(act, heading("Stash Server"), Ui.muted(act, serverError), btn, Ui.gap(act, 2)))
             } else if (st != null) {
                 val diskUsed = (st.diskTotal - st.diskFree).coerceAtLeast(0L)
                 val diskFrac = if (st.diskTotal > 0L) diskUsed.toFloat() / st.diskTotal.toFloat() else 0f
@@ -224,10 +294,10 @@ class StatsView(
                     cardViews.add(Ui.button(act, "Open WhatsApp chats") { onOpenChats() })
                 }
                 cardViews.add(Ui.gap(act, 2))
-                body.addView(Ui.card(act, *cardViews.toTypedArray()))
+                swap(serverSlot, Ui.card(act, *cardViews.toTypedArray()))
             }
         } else {
-            body.addView(
+            swap(serverSlot,
                 Ui.card(
                     act,
                     heading("Stash Server"),
@@ -267,7 +337,7 @@ class StatsView(
         }
         phoneViews.add(Ui.button(act, "Backup & WhatsApp settings") { onOpenBackup() })
         phoneViews.add(Ui.gap(act, 2))
-        body.addView(Ui.card(act, *phoneViews.toTypedArray()))
+        swap(phoneSlot, Ui.card(act, *phoneViews.toTypedArray()))
 
         // ---- Phone internal storage ----
         val stat = StatFs(Environment.getDataDirectory().path)
@@ -275,7 +345,7 @@ class StatsView(
         val free = stat.availableBytes
         val used = (total - free).coerceAtLeast(0L)
         val frac = if (total > 0L) used.toFloat() / total.toFloat() else 0f
-        body.addView(
+        swap(storageSlot,
             Ui.card(
                 act,
                 heading("Phone storage"),

@@ -65,7 +65,15 @@ class FoldersView(
     private val backBtn = Ui.iconView(act, Ui.NavIcon.BACK, 20, Ui.pal(act).ink)
     private val titleView = Ui.title(act, "Folders")
     private val pathText = Ui.muted(act, "Phone folders")
-    private val sortBtn = Ui.button(act, "Sort & filter", Ui.Kind.SECONDARY) { filterMenu() }
+    /** Sort & filter: a square icon button (sliders), same 44 dp height as the search box and the Add button. */
+    private val sortBtn = LinearLayout(act).apply {
+        val p = Ui.pal(act)
+        gravity = Gravity.CENTER
+        background = Ui.pressable(act, Ui.shape(act, p.panel, p.line, 10), 10, (p.ink and 0x00FFFFFF) or 0x22000000)
+        contentDescription = "Sort and filter"
+        addView(Ui.iconView(act, Ui.NavIcon.SLIDERS, 20, p.ink))
+        setOnClickListener { filterMenu() }
+    }
     private val chipRow = LinearLayout(act).apply { orientation = HORIZONTAL }
     private val chipScroll = HorizontalScrollView(act).apply {
         isHorizontalScrollBarEnabled = false
@@ -170,9 +178,8 @@ class FoldersView(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(act.dp(16), act.dp(4), act.dp(16), act.dp(8))
             addView(searchField)
-            addView(sortBtn.apply {
-                layoutParams = LayoutParams(WRAP_CONTENT, act.dp(44)).apply { marginEnd = act.dp(8) }
-            })
+            // No end margin: the search box already leaves 8 dp, so this button's right edge lines up with the list's (16 dp), like Add.
+            addView(sortBtn.apply { layoutParams = LayoutParams(act.dp(44), act.dp(44)) })
             addView(addBtn.apply { layoutParams = LayoutParams(WRAP_CONTENT, act.dp(44)) })
         }
 
@@ -223,7 +230,7 @@ class FoldersView(
         if (stack.isEmpty()) {
             entries = emptyList()
             loadError = ""
-            render()
+            render(true)
         } else {
             loadCurrent()
         }
@@ -430,12 +437,27 @@ class FoldersView(
                     entries = emptyList()
                     loadError = it.message ?: "Could not read folder"
                 }
-                render()
+                render(true)
             }
         }
     }
 
-    private fun render() {
+    /** [animate] = the folder's content just arrived (opened, loaded, went back): fade it in. Search/filter changes stay instant. */
+    private fun render(animate: Boolean = false) {
+        listContainer.animate().cancel()
+        listContainer.alpha = 1f
+        listContainer.translationY = 0f
+        chipBox.animate().cancel()
+        chipBox.alpha = 1f
+        chipBox.translationY = 0f
+        renderBody()
+        if (animate && !loading) {
+            Ui.fadeIn(listContainer)
+            if (chipBox.visibility == View.VISIBLE) Ui.fadeIn(chipBox)
+        }
+    }
+
+    private fun renderBody() {
         val p = Ui.pal(act)
         val backWrap = backBtn.tag as View
         backWrap.visibility = if (stack.isEmpty()) View.GONE else View.VISIBLE
@@ -460,7 +482,9 @@ class FoldersView(
         }
 
         if (loading) {
-            listContainer.addView(Ui.card(act, Ui.muted(act, "Loading folder contents…")))
+            val loader = Ui.card(act, Ui.muted(act, "Loading folder contents…"), Ui.busyBar(act))
+            listContainer.addView(loader)
+            Ui.fadeIn(loader, delayMs = 150L) // a fast folder never shows it
             return
         }
         if (loadError.isNotEmpty()) {

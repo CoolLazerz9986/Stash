@@ -25,8 +25,10 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -256,6 +258,22 @@ object Ui {
 
     fun gap(c: Context, dpHeight: Int) = View(c).apply {
         layoutParams = LinearLayout.LayoutParams(1, c.dp(dpHeight))
+    }
+
+    /** Fades [v] in while it rises a few dp into place. [delayMs] keeps it invisible first (so a fast load never flashes a spinner). */
+    fun fadeIn(v: View, delayMs: Long = 0L, riseDp: Int = 6) {
+        v.animate().cancel()
+        v.alpha = 0f
+        v.translationY = v.context.dp(riseDp).toFloat()
+        v.animate().alpha(1f).translationY(0f).setStartDelay(delayMs).setDuration(200)
+            .setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /** A thin endless progress bar for "loading" cards. */
+    fun busyBar(c: Context, color: Int = pal(c).accent) = ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal).apply {
+        isIndeterminate = true
+        indeterminateTintList = ColorStateList.valueOf(color)
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, c.dp(4)).apply { topMargin = c.dp(10); bottomMargin = c.dp(4) }
     }
 
     /** Pill badge showing Online vs Local mode; tapping opens the mode switcher. */
