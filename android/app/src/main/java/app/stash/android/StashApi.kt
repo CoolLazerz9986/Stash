@@ -43,10 +43,11 @@ object StashApi {
         method: String,
         headers: Map<String, String> = emptyMap(),
         readTimeoutMs: Int = 30_000,
+        connectTimeoutMs: Int = 8_000,
     ): HttpURLConnection {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = method
-        c.connectTimeout = 8_000
+        c.connectTimeout = connectTimeoutMs
         c.readTimeout = readTimeoutMs
         c.instanceFollowRedirects = false
         c.useCaches = false
@@ -74,8 +75,8 @@ object StashApi {
     }
 
     /** Also the "is this really a Stash server?" check used by the setup screen. */
-    fun session(base: String): Session {
-        val c = conn("$base/api/session", "GET")
+    fun session(base: String, timeoutMs: Int = 8_000): Session {
+        val c = conn("$base/api/session", "GET", readTimeoutMs = timeoutMs, connectTimeoutMs = timeoutMs)
         try {
             val code = c.responseCode
             val body = bodyOf(c)
