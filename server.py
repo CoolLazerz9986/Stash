@@ -628,6 +628,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._chats_import()
         if p == "/api/chats/archive":
             return self._chats_archive()
+        if p == "/api/chats/mark":
+            return self._chats_mark()
         if p == "/api/zip":
             return self._zip()
         raise ApiError(404, "Not found")
@@ -718,6 +720,19 @@ class Handler(BaseHTTPRequestHandler):
         except chats.ChatError as e:
             raise ApiError(e.status, e.message)
         self._json(200, {"ok": True, "archivedCount": n})
+
+    def _chats_mark(self):
+        """JSON {"field": "archived"|"favorite", "add": [jid, ...], "remove": [jid, ...]}: change the marks on several chats at once."""
+        data = self._read_json()
+        field, add, remove = data.get("field"), data.get("add", []), data.get("remove", [])
+        ok = lambda v: isinstance(v, list) and len(v) <= 5000 and all(isinstance(j, str) and 0 < len(j) <= 200 for j in v)
+        if field not in chats.FIELDS or not ok(add) or not ok(remove):
+            raise ApiError(400, 'Send {"field": "archived" or "favorite", "add": [jid, ...], "remove": [jid, ...]}')
+        try:
+            counts = chats.set_flags(field, add, remove)
+        except chats.ChatError as e:
+            raise ApiError(e.status, e.message)
+        self._json(200, dict(counts, ok=True))
 
     def _chats_import(self):
         """Raw body = a plain (already decrypted) WhatsApp msgstore.db. Same headers as /api/upload."""

@@ -10,7 +10,8 @@ Layout inside <data>/chats/:
     meta.json                      {"current": name, "snapshots": [{name, ts, size, sha256, chats, messages}, ...]}
     msgstore-<epoch>-<sha8>.db     one snapshot per accepted upload (a full copy of the phone's database)
     msgstore-<epoch>-<sha8>.db.json  chat list summary of that snapshot (built once, so listing chats is instant)
-    archive.json                   {"archived": [jid, ...]}  chats the user tucked away; kept by jid, so it survives new snapshots
+    flags.json                     {"archived": [jid, ...], "favorite": [jid, ...]}  the user's marks on chats; kept by jid, so they
+                                   survive new snapshots (archive.json, the earlier file with only "archived", is still read once)
 Only the newest snapshot is shown. Older ones are kept (STASH_CHATS_KEEP, default 3; 0 = keep all) because WhatsApp
 forgets deleted messages and an older copy may still hold them.
 
@@ -218,27 +219,41 @@ def status():
     return {"snapshot": _current(), "maxBytes": MAX_BYTES, "keep": KEEP}
 
 
-def _archived():
-    try:
-        return set(json.loads((DIR / "archive.json").read_text()).get("archived", []))
-    except (OSError, ValueError, AttributeError):
-        return set()
+FIELDS = ("archived", "favorite")
+
+
+def _flags():
+    """{"archived": set, "favorite": set}. Falls back to the earlier archive.json until flags.json exists."""
+    for name in ("flags.json", "archive.json"):
+        try:
+            data = json.loads((DIR / name).read_text())
+            return {k: set(x for x in data.get(k, []) if isinstance(x, str)) for k in FIELDS}
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return {k: set() for k in FIELDS}
+
+
+def set_flags(field, add, remove):
+    """Mark the chats in [add] and unmark those in [remove] for [field] ("archived" or "favorite"), in one write.
+    Returns {"archivedCount", "favoriteCount"}."""
+    if field not in FIELDS:
+        raise ChatError(400, 'field must be "archived" or "favorite"')
+    with LOCK:
+        f = _flags()
+        s = f[field]
+        s.difference_update(remove)
+        if len(s | set(add)) > 50000:
+            raise ChatError(400, "Too many marked chats")
+        s.update(add)
+        t = DIR / "flags.json.tmp"
+        t.write_text(json.dumps({k: sorted(v) for k, v in f.items()}))
+        os.replace(str(t), str(DIR / "flags.json"))
+        return {"archivedCount": len(f["archived"]), "favoriteCount": len(f["favorite"])}
 
 
 def set_archived(jid, flag):
-    """Archive (flag True) or bring back (False) the chat with this jid. Returns how many chats are archived now."""
-    with LOCK:
-        s = _archived()
-        if flag:
-            if len(s) >= 50000 and jid not in s:
-                raise ChatError(400, "Too many archived chats")
-            s.add(jid)
-        else:
-            s.discard(jid)
-        t = DIR / "archive.json.tmp"
-        t.write_text(json.dumps({"archived": sorted(s)}))
-        os.replace(str(t), str(DIR / "archive.json"))
-        return len(s)
+    """Archive (flag True) or bring back (False) one chat. Returns how many chats are archived now."""
+    return set_flags("archived", [jid] if flag else [], [] if flag else [jid])["archivedCount"]
 
 
 def _rebuild(cur):
@@ -270,10 +285,12 @@ def overview():
                 pass
             finally:
                 IMPORTING.release()
-    arch = _archived()
+    f = _flags()
     for c in chats:
-        c["archived"] = c.get("jid") in arch
-    return {"snapshot": cur, "chats": chats, "archivedCount": sum(1 for c in chats if c["archived"])}
+        c["archived"] = c.get("jid") in f["archived"]
+        c["favorite"] = c.get("jid") in f["favorite"]
+    return {"snapshot": cur, "chats": chats,
+            "archivedCount": sum(1 for c in chats if c["archived"]), "favoriteCount": sum(1 for c in chats if c["favorite"])}
 
 
 def _tables(db):
