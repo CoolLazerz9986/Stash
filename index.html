@@ -411,6 +411,12 @@ dialog.closing::backdrop{animation:hide .17s forwards}
 /* the picture fades in once it has loaded (thumbnails too) */
 .stage img.pv,.thumb img{opacity:0;transition:opacity .3s}
 .stage img.pv.ld,.thumb img.ld{opacity:1}
+/* picture thumbnails: a neutral grey box with a soft moving shine while the picture loads (not the file type's colour, which
+   showed as pink for images), then the picture fades in slowly once it has loaded and a short pause has passed */
+.thumb:has(>img){background:color-mix(in srgb,var(--line) 70%,var(--panel))}
+.thumb:has(>img:not(.ld)){background:linear-gradient(100deg,color-mix(in srgb,var(--line) 70%,var(--panel)) 30%,color-mix(in srgb,var(--line) 25%,var(--panel)) 50%,color-mix(in srgb,var(--line) 70%,var(--panel)) 70%) 0 0/250% 100%;animation:shine 1.4s linear infinite}
+.thumb img{transition-duration:.5s}
+@keyframes shine{from{background-position:100% 0}to{background-position:-100% 0}}
 /* moving to the next / previous file: the old one slides out, the new one slides in from that side */
 .in-fwd>.pv,.in-fwd>.noprev{animation:inFromR .26s cubic-bezier(.2,.8,.2,1)}
 .in-back>.pv,.in-back>.noprev{animation:inFromL .26s cubic-bezier(.2,.8,.2,1)}
@@ -432,6 +438,7 @@ dialog.closing::backdrop{animation:hide .17s forwards}
   dialog[open],dialog[open]::backdrop,dialog.closing,dialog.closing::backdrop,.in-fwd>.pv,.in-fwd>.noprev,.in-back>.pv,.in-back>.noprev,.out-fwd>.pv,.out-fwd>.noprev,.out-back>.pv,.out-back>.noprev,
   #menu:not([hidden]),#login:not([hidden]),.job,.uploads:not([hidden]),.bulk:not([hidden]),.toast.out,#ptr.spin svg{animation:none}
   .stage img.pv,.thumb img{transition:none}
+  .thumb:has(>img:not(.ld)){animation:none}
 }
 </style>
 </head>
@@ -843,13 +850,15 @@ function queueThumb(f, img){
   });
 }
 
+const REVEAL_MS = 180;   // pause between "picture has loaded" and "picture starts to fade in"
 function thumb(f, big){
   const k = kindOf(f);
   if (k==='image' && f.size < 8*1024*1024 && f.mime !== 'image/heic' && !f.mime.includes('tiff')) {
     /* A stored preview (about 320 px, 10-30 KB) when the server has one; otherwise the original, and once that has loaded
        the browser makes the preview itself and sends it to the server, so each picture is only ever loaded big once. */
     const small = !!f.thumb, img = h('img',{loading:'lazy',decoding:'async',alt:'',src: small ? '/api/files/'+f.id+'/thumb' : rawUrl(f)});
-    img.onload = () => { img.classList.add('ld'); if (!small && !f.thumb) queueThumb(f, img); }; // fades in once it has loaded
+    // once loaded it waits a moment (REVEAL_MS) and then fades in, so a picture that arrives at once does not just flash up
+    img.onload = () => { setTimeout(() => img.classList.add('ld'), REVEAL_MS); if (!small && !f.thumb) queueThumb(f, img); };
     img.onerror = () => { const c = img.closest('.card'); if (c) c.classList.add('ni'); img.replaceWith(ic(k)); };
     return img;
   }
