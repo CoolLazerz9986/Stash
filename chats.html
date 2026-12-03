@@ -85,7 +85,13 @@ header small{color:var(--muted);min-width:0;white-space:nowrap;overflow:hidden;t
 .sbox input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 #rows{overflow:auto;flex:1}
 .chat{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 14px;cursor:pointer;touch-action:manipulation;transition:transform .08s,background .15s}
-.chat:hover,.chat.on{background:var(--bg)}
+.chat:hover,.chat.on,.crow.on .chat{background:var(--bg)}
+/* a chat row = the chat button plus a small archive button on its right */
+.crow{display:flex;align-items:center;border-bottom:1px solid var(--line)}
+.crow .chat{flex:1;min-width:0;width:auto;border-bottom:0}
+.crow .arch{flex:none;margin-right:6px;color:var(--muted)}
+.archrow{color:var(--accent);font-weight:600}
+.archrow[hidden]{display:none}
 .chat:active{transform:scale(.98);background:color-mix(in srgb,var(--ink) 9%,transparent)}
 .chat .top{display:flex;gap:8px}
 .chat .nm{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -160,6 +166,7 @@ body.has-chat #qrow{display:block}
 <div id="app">
   <section id="list">
     <div class="sbox"><svg class="i" viewBox="0 0 24 24"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"/><path d="M21 21l-4.3-4.3"/></svg><input id="filter" type="search" placeholder="Search chats" autocomplete="off"></div>
+    <button id="archToggle" class="chat archrow" type="button" hidden></button>
     <div id="rows"><div class="loading"><i></i></div></div>
   </section>
   <section id="pane">
@@ -306,18 +313,56 @@ async function boot() {
   finally { hideSplash(); }
 }
 
+/* Archive: tucks a chat away from the main list (kept on the server, by chat id, so it stays put after the next backup).
+   view = 'main' (not archived) or 'archived'. */
+let view = 'main';
+const ARCH_SVG = '<svg class="i" viewBox="0 0 24 24"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>';
+const UNARCH_SVG = '<svg class="i" viewBox="0 0 24 24"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M12 18v-6"/><path d="M9 15l3-3 3 3"/></svg>';
+
 function drawList() {
   const f = $('#filter').value.trim().toLowerCase();
-  const rows = chats.filter(c => !f || c.name.toLowerCase().includes(f)).map(c => {
-    const b = el('button', 'chat' + (cur && cur.id === c.id ? ' on' : ''));
-    b.type = 'button'; b.dataset.id = c.id;
+  let nArch = 0;
+  for (const c of chats) if (c.archived) nArch++;
+  if (view === 'archived' && !nArch) view = 'main';   // the last one was restored
+  const arch = view === 'archived';
+  const t = $('#archToggle');
+  t.hidden = !(nArch || arch);
+  t.textContent = arch ? '\u2039 Back to chats' : 'Archived chats (' + nArch + ')';
+  const rows = chats.filter(c => !!c.archived === arch && (!f || c.name.toLowerCase().includes(f))).map(c => {
+    const row = el('div', 'crow' + (cur && cur.id === c.id ? ' on' : ''));
+    row.dataset.id = c.id;
+    const b = el('button', 'chat');
+    b.type = 'button';
     const top = el('div', 'top'); top.append(el('span', 'nm', c.name), el('span', 'tm', c.last ? fmtList(c.last.ts) : ''));
     b.append(top, el('div', 'pv', c.last ? (c.last.me ? 'You: ' : '') + c.last.text : ''));
     b.onclick = () => openChat(c);
-    return b;
+    row.append(b);
+    if (c.jid) {
+      const a = el('button', 'btn arch'); a.type = 'button';
+      a.title = arch ? 'Move back to chats' : 'Archive'; a.setAttribute('aria-label', a.title);
+      a.innerHTML = arch ? UNARCH_SVG : ARCH_SVG;   // fixed markup, no chat text in it
+      a.onclick = e => { e.stopPropagation(); setArchived(c, !arch); };
+      row.append(a);
+    }
+    return row;
   });
-  $('#rows').replaceChildren(...(rows.length ? rows : [el('div', 'empty', 'Nothing matches.')]));
+  const none = arch ? 'No archived chats.' : f ? 'Nothing matches.' : nArch ? 'All chats are archived.' : 'No chats.';
+  $('#rows').replaceChildren(...(rows.length ? rows : [el('div', 'empty', f && !arch ? 'Nothing matches.' : none)]));
 }
+
+async function setArchived(c, flag) {
+  c.archived = flag; drawList();   // shown at once; undone below if the server says no
+  busy(1);
+  try {
+    const r = await fetch('/api/chats/archive', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({jid: c.jid, archived: flag})});
+    if (r.status === 401) { location.href = '/'; return; }
+    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
+  } catch (e) {
+    c.archived = !flag; drawList();
+    $('#info').textContent = 'Could not ' + (flag ? 'archive' : 'restore') + ' the chat: ' + e.message;
+  } finally { busy(-1); }
+}
+$('#archToggle').onclick = () => { view = view === 'archived' ? 'main' : 'archived'; $('#rows').scrollTop = 0; drawList(); };
 
 async function openChat(c) {
   /* in the app a chat on a narrow screen is its own page that the app slides in (and out again with the edge swipe) */

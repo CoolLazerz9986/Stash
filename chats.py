@@ -10,6 +10,7 @@ Layout inside <data>/chats/:
     meta.json                      {"current": name, "snapshots": [{name, ts, size, sha256, chats, messages}, ...]}
     msgstore-<epoch>-<sha8>.db     one snapshot per accepted upload (a full copy of the phone's database)
     msgstore-<epoch>-<sha8>.db.json  chat list summary of that snapshot (built once, so listing chats is instant)
+    archive.json                   {"archived": [jid, ...]}  chats the user tucked away; kept by jid, so it survives new snapshots
 Only the newest snapshot is shown. Older ones are kept (STASH_CHATS_KEEP, default 3; 0 = keep all) because WhatsApp
 forgets deleted messages and an older copy may still hold them.
 
@@ -140,18 +141,21 @@ def _rm(path):
 
 
 def _summary(db):
+    """One entry per chat. Chats that hold nothing but system messages (message_type 7: "X created group", "messages are
+    end-to-end encrypted", ...) are left out; they would only show "[System message]" in the list."""
     subject = "c.subject" if "subject" in _cols(db, "chat") else "NULL"
     rows = db.execute(
-        "SELECT c._id, j.raw_string, %s, s.n, s.last_id FROM chat c JOIN jid j ON j._id = c.jid_row_id "
-        "JOIN (SELECT chat_row_id AS cid, COUNT(*) AS n, MAX(_id) AS last_id FROM message GROUP BY chat_row_id) s "
+        "SELECT c._id, j.raw_string, %s, s.n, s.last_id, s.real FROM chat c JOIN jid j ON j._id = c.jid_row_id "
+        "JOIN (SELECT chat_row_id AS cid, COUNT(*) AS n, MAX(_id) AS last_id, "
+        "SUM(CASE WHEN message_type = 7 THEN 0 ELSE 1 END) AS real FROM message GROUP BY chat_row_id) s "
         "ON s.cid = c._id" % subject).fetchall()
     out = []
-    for cid, raw, subj, n, last_id in rows:
-        if (raw or "").startswith("status@") or not n:
+    for cid, raw, subj, n, last_id, real in rows:
+        if (raw or "").startswith("status@") or not n or not real:
             continue
         m = db.execute("SELECT from_me, timestamp, message_type, text_data FROM message WHERE _id = ?", (last_id,)).fetchone()
         out.append({
-            "id": cid, "name": _chat_name(raw, subj), "jid": raw, "group": (raw or "").endswith("@g.us"), "count": n,
+            "id": cid, "name": _chat_name(raw, subj), "jid": raw, "group": (raw or "").endswith("@g.us"), "count": n, "real": real,
             "last": {"ts": _sec(m[1]), "me": bool(m[0]), "text": _preview(m[2], m[3])[:140]} if m else None,
         })
     out.sort(key=lambda c: c["last"]["ts"] if c["last"] else 0, reverse=True)
@@ -214,6 +218,42 @@ def status():
     return {"snapshot": _current(), "maxBytes": MAX_BYTES, "keep": KEEP}
 
 
+def _archived():
+    try:
+        return set(json.loads((DIR / "archive.json").read_text()).get("archived", []))
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def set_archived(jid, flag):
+    """Archive (flag True) or bring back (False) the chat with this jid. Returns how many chats are archived now."""
+    with LOCK:
+        s = _archived()
+        if flag:
+            if len(s) >= 50000 and jid not in s:
+                raise ChatError(400, "Too many archived chats")
+            s.add(jid)
+        else:
+            s.discard(jid)
+        t = DIR / "archive.json.tmp"
+        t.write_text(json.dumps({"archived": sorted(s)}))
+        os.replace(str(t), str(DIR / "archive.json"))
+        return len(s)
+
+
+def _rebuild(cur):
+    """Summaries written before system-only chats were left out have no "real" count: build this one again, once."""
+    db = _open(DIR / cur["name"])
+    try:
+        chats = _summary(db)
+    finally:
+        db.close()
+    t = DIR / (cur["name"] + ".json.tmp")
+    t.write_text(json.dumps(chats))
+    os.replace(str(t), str(DIR / (cur["name"] + ".json")))
+    return chats
+
+
 def overview():
     cur = _current()
     if not cur:
@@ -222,7 +262,18 @@ def overview():
         chats = json.loads((DIR / (cur["name"] + ".json")).read_text())
     except (OSError, ValueError):
         chats = []
-    return {"snapshot": cur, "chats": chats}
+    if chats and any("real" not in c for c in chats):
+        if IMPORTING.acquire(blocking=False):  # one heavy job at a time on a small machine; if an import runs, show the old list
+            try:
+                chats = _rebuild(cur)
+            except (OSError, sqlite3.DatabaseError):
+                pass
+            finally:
+                IMPORTING.release()
+    arch = _archived()
+    for c in chats:
+        c["archived"] = c.get("jid") in arch
+    return {"snapshot": cur, "chats": chats, "archivedCount": sum(1 for c in chats if c["archived"])}
 
 
 def _tables(db):
@@ -335,4 +386,4 @@ def messages(chat_id, before=0, limit=100, q="", lookup=None):
             if md["hash"] and md["hash"] in found:
                 item["media"]["file"] = found[md["hash"]]
         out.append(item)
-    return {"messages": out, "more": more}
+    return {"messages": out, "more": more}

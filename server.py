@@ -626,6 +626,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._upload()
         if p == "/api/chats/import":
             return self._chats_import()
+        if p == "/api/chats/archive":
+            return self._chats_archive()
         if p == "/api/zip":
             return self._zip()
         raise ApiError(404, "Not found")
@@ -704,6 +706,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise
             row = DB.execute("SELECT * FROM files WHERE id = ?", (fid,)).fetchone()
         self._json(201, row_dict(row))
+
+    def _chats_archive(self):
+        """JSON {"jid": "<chat jid>", "archived": true|false}: tuck a chat away from the main list, or bring it back."""
+        data = self._read_json()
+        jid, flag = data.get("jid"), data.get("archived")
+        if not isinstance(jid, str) or not jid or len(jid) > 200 or not isinstance(flag, bool):
+            raise ApiError(400, 'Send {"jid": "<chat jid>", "archived": true or false}')
+        try:
+            n = chats.set_archived(jid, flag)
+        except chats.ChatError as e:
+            raise ApiError(e.status, e.message)
+        self._json(200, {"ok": True, "archivedCount": n})
 
     def _chats_import(self):
         """Raw body = a plain (already decrypted) WhatsApp msgstore.db. Same headers as /api/upload."""
