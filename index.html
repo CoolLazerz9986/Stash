@@ -53,6 +53,9 @@ svg.i{width:1.15em;height:1.15em;fill:none;stroke:currentColor;stroke-width:2;st
 #busy.on{opacity:1}
 .loading{display:grid;place-items:center;padding:60px 20px;opacity:0;animation:show .3s .15s both}
 .loading i{width:26px;height:26px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}
+/* viewer: a spinner over the stage while the picture loads; it only appears after 150 ms, so a quick picture never shows it */
+.imgload{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;opacity:0;animation:show .3s .15s both}
+.imgload i{width:32px;height:32px;border-radius:50%;border:3px solid color-mix(in srgb,var(--ink) 14%,transparent);border-top-color:var(--accent);animation:spin .8s linear infinite}
 .fadein{animation:show .25s}
 
 /* ---- slide transitions between pages: the page wrapper moves (see the script) ---- */
@@ -437,6 +440,7 @@ dialog.closing::backdrop{animation:hide .17s forwards}
   .btn:active,.chip:active,.card:active,.drop:active,.navbtn:active{transform:none}.navbtn:active{transform:translateY(-50%)}.sp-logo{animation:none}.enter-back #page{animation:none}
   dialog[open],dialog[open]::backdrop,dialog.closing,dialog.closing::backdrop,.in-fwd>.pv,.in-fwd>.noprev,.in-back>.pv,.in-back>.noprev,.out-fwd>.pv,.out-fwd>.noprev,.out-back>.pv,.out-back>.noprev,
   #menu:not([hidden]),#login:not([hidden]),.job,.uploads:not([hidden]),.bulk:not([hidden]),.toast.out,#ptr.spin svg{animation:none}
+  .imgload{animation:none;opacity:1}
   .stage img.pv,.thumb img{transition:none}
   .thumb:has(>img:not(.ld)){animation:none}
 }
@@ -1238,6 +1242,11 @@ async function renderViewer(dir){
     im.alt = f.name;
     im.onfail = () => { if (token === vToken) fallback("Your browser can't display this image type."); };
     if (im.complete && im.naturalWidth) im.classList.add('ld');
+    else {
+      const spin = h('div',{class:'imgload'}, h('i'));   // goes away when the picture has loaded (or failed)
+      stage.append(spin);
+      for (const ev of ['load','error']) im.addEventListener(ev, () => spin.remove(), {once:true});
+    }
     stage.append(im);
     stage.classList.add('zoomable');
     zoom = addZoom(stage, im);
