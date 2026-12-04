@@ -47,7 +47,8 @@ class FoldersView(
     private data class Crumb(val tree: Uri, val docId: String, val label: String)
     private data class RootFolder(val treeText: String, val label: String, val isBackup: Boolean, val isBrowse: Boolean)
 
-    private val exec = Executors.newSingleThreadExecutor()
+    private val exec = Executors.newSingleThreadExecutor() // reading folders
+    private val uploads = Executors.newSingleThreadExecutor() // its own thread: a big upload must not block browsing
     private val stack = ArrayList<Crumb>() // empty = root folder list
     private var entries: List<WaEntry> = emptyList()
     private var sortKey = "az"      // same keys as the website's sort menu: new old az za big small
@@ -239,6 +240,7 @@ class FoldersView(
 
     fun destroy() {
         exec.shutdownNow()
+        uploads.shutdownNow()
     }
 
     /** Back to "no search, no type, no extension" (sort stays): a new folder starts clean. */
@@ -758,7 +760,7 @@ class FoldersView(
         }
         val cookie = CookieManager.getInstance().getCookie("$base/")
         Toast.makeText(act, "Uploading ${entry.name}…", Toast.LENGTH_SHORT).show()
-        exec.execute {
+        uploads.execute {
             val outcome = try {
                 val sess = StashApi.session(base)
                 if (sess.maxBytes > 0 && entry.size > sess.maxBytes) {

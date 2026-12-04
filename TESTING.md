@@ -44,8 +44,8 @@ Starts throw-away servers on ports 18114 (`STASH_CHATS_KEEP=2`) and 18115 (`STAS
 - **Validation & pruning:** re-importing identical bytes returns `201` with `duplicate: true` and stores no extra snapshot; wrong `X-Sha256` (422), non-SQLite (422), SQLite missing WhatsApp tables (422), missing `Content-Length` (411/400), and `tmp/` clean after failures; newer snapshots replace the active view; `STASH_CHATS_KEEP=2` prunes the oldest `.db` and `.json`; `/api/files` and `/api/session` stay untouched.
 - **Chat size limit:** over `STASH_CHATS_MAX_MB` returns `413`; `/api/chats/status` reports `maxBytes`.
 
-Last run recorded in reports: **31 passed, 0 failed** (`report update 19 / report-frontend4.txt`).
-*(Archive/favorites routes `POST /api/chats/archive` and `POST /api/chats/mark`, plus system-only chat exclusion and summary rebuild, were tested in throwaway engineer scripts — 10/10 and 23/23 passing — and do not yet have permanent repo tests.)*
+Last run recorded in reports: **31 passed, 0 failed** (`report update 19 / report-frontend4.txt`; all 5 Python suites together ran **107 passed, 0 failed** in the engineer's bugs 6–10 run).
+*(Archive/favorites routes `POST /api/chats/archive` and `POST /api/chats/mark`, plus system-only chat exclusion and summary rebuild, were tested in throwaway scripts — 10/10 and 23/23 passing; `overview()` `favoriteCount` excluding archived chats was run-verified by both engineer and tester on synthetic `msgstore.db` — and do not yet have permanent repo tests.)*
 
 ### File thumbnails (`tests/test_thumbs.py`)
 
@@ -101,7 +101,11 @@ The classpath needs the compiled `ApiTest` classes, `org.json` and `kotlin-stdli
 
 Last run: all 12 checks passed (the earlier author's record, before `StashApi.chatStatus`, `putThumb`, `source`, `fetchStats`, and `fetchChatSnapshot` were added). The tester and the scribe have not run `ApiTest.kt`. (`FileFilter.kt` passed its temporary JVM checks during the `test2-dev` backup overhaul, and `index.html` / `chats.html` script blocks passed `node --check`.)
 
-`Crypt15.kt` also mentions `tests/jvm/Crypt15Test.kt` in its header comment, but `tests/jvm/Crypt15Test.kt` is missing from the repository.
+### WhatsApp `crypt15` decryptor (`tests/jvm/Crypt15Test.kt`)
+
+Pure-JVM test covering `Crypt15.kt` (`parseKey()`, `findIv()`, and `decrypt()` — 4 + 5 + 4 = 13 checks). Run instructions are in the header comment of `tests/jvm/Crypt15Test.kt` (`kotlinc` + `java`).
+
+Last run recorded in reports: **13 passed, 0 failed** (`report-engineer_0ab899a1.txt`; read-verified by the tester since `kotlinc` was unavailable). Note: the truncated/cut-off backup check was removed from `Crypt15Test.kt` and flagged at the top of the file because `Crypt15.decrypt` currently accepts cut-off zlib streams without throwing.
 
 ## Not run automatically
 
@@ -113,27 +117,28 @@ This is the lasting list. The handoff in `TASKS.md` only holds what the latest r
 
 **On the phone.** The owner built the debug APK on `v1.11.28` and ran initial photo/video backup, WhatsApp `crypt15` decryption + viewing, and later image zoom on one phone (Infinix X6882, Android 14) over a Wi-Fi router. Everything else on the phone is unverified:
 - Other phones and Android versions
-- A clean Gradle `./gradlew assembleDebug` build and phone run covering all `v1.12.03` Kotlin additions and changes (`MainActivity.kt`, `SectionPager.kt`, `FoldersView.kt`, `StatsView.kt`, `PullRefresh.kt`, `SetupActivity.kt`, `BackupActivity.kt`, `BackupScheduler.kt`, `BackupWorker.kt`, `FileSource.kt`, `FileFilter.kt`, `PickedFiles.kt`, `DownloadService.kt`, `Downloader.kt`, `Notify.kt`, `Banner.kt`, `Ui.kt`, `Prefs.kt`, `StashApi.kt`, `BackupDb.kt`)
-- `DownloadService` foreground downloads (files and zips, `"File N of M"` multi-download counter, notification Cancel button, notifications turned off, background behaviour, incomplete-size rejection, `MainActivity` toast feedback)
-- Three-section `SectionPager` / `BottomNavBar` navigation and Online/Local mode switching (`SetupActivity` `"Continue in Local mode"`, mode pill menu, error screen Local-mode switch, `"Can't reach server"` empty-space swipe, and `StashApp.lockPager` when swiping images/videos, opening dialogs, or scrolling `#chips`)
-- `FoldersView` SAF folder browsing, `"Search folders/files"`, `Sort & filter` menu, type + extension chips with fading scroll edges, 44 dp control/button alignment, `PullRefresh`, `ACTION_VIEW` local file open, and single-file upload to Stash
+- A clean Gradle `./gradlew assembleDebug` build and phone run covering all `v1.12.03` Kotlin additions and fixes (`MainActivity.kt` including per-layer `Page` errors, `pageBack`, `chatsPending`, `EXTRA_PATH` non-replay, and `refreshVaultList()`, `SectionPager.kt` including distance-based `settleTo()`, `FoldersView.kt` including separate `uploads` executor, `StatsView.kt`, `PullRefresh.kt`, `SetupActivity.kt`, `BackupActivity.kt`, `BackupScheduler.kt`, `BackupWorker.kt`, `FileSource.kt`, `FileFilter.kt`, `PickedFiles.kt`, `DownloadService.kt`, `Downloader.kt`, `Notify.kt`, `Banner.kt` including visual `Banner`, `Crypt15.kt`, `Ui.kt`, `Prefs.kt`, `StashApi.kt`, `BackupDb.kt`), plus verifying `Path:` headers on the updated `server.py`, `chats.html`, `chats.py`, and `MainActivity.kt`, full repo diffs, and converting `SectionPager.kt` from `CRLF` to `LF`
+- `DownloadService` foreground downloads and in-app `Banner` view (single and multi-file `"File N of M"` progress, tap-to-hide, `Events` replay on resume, notification Cancel button, notifications turned off, leaving the app mid-download, incomplete-size rejection, and stale 10-minute progress replay if `DownloadService` dies)
+- Three-section `SectionPager` / `BottomNavBar` navigation and Online/Local mode switching (`SetupActivity` `"Continue in Local mode"`, mode pill menu, error screen Local-mode switch, `"Can't reach server"` empty-space swipe, tapping each tab for a single refresh + tapping current tab + mid-animation taps, and `StashApp.lockPager` when swiping images/videos, opening dialogs, or scrolling `#chips`)
+- `FoldersView` SAF folder browsing, `"Search folders/files"`, `Sort & filter` menu, type + extension chips with fading scroll edges, 44 dp control/button alignment, `PullRefresh`, `ACTION_VIEW` local file open, and single-file upload to Stash (browsing while a large upload runs and verifying the Stash list refreshes in place without page reload)
 - `StatsView` live server stats + file-type breakdown + chat snapshot (with both API-key and WebView-cookie auth), card height transitions, `PullRefresh`, and 3-dot `Refresh` menu
 - `MainActivity` `"Connecting to <server>…"` spinner (6 s hard `"Timed out."` deadline, airplane-mode `"No network connection."` fast-fail, `0.5 s` retry hold) and `"Upload from…"` chooser menu (`EXTRA_INITIAL_URI` folder hint vs `"Choose from all storage"`)
 - SAF folder backup (`FileSource`, `FileFilter` types + excluded extensions, `"Include files already in these folders"`, schedule Off / 1 / 6 / 12 / 24h, `"Back up now"` / `"Cancel backup"` switching + pause until midnight, `"Select files to back up"` `PickedFiles` 500/120 URI limits and Wi-Fi queue/cancel behaviour, GPS EXIF retention via SAF, and WhatsApp `"Back up chats now"` / `"Cancel backup"` switching)
 - `Thumbs.kt` thumbnail generation & upload (`PUT /api/files/by-hash/<sha>/thumb`) for images (EXIF rotation) and videos, and `index.html` browser-side canvas thumbnail generation
 - `ChatBackupWorker` media pass (`MediaIndex`, `WaSource.findMediaRoot`, SHA-256 verification against `message_media.file_hash`, `X-Source: whatsapp`, `"Back up older media…"` 7–365 days, `BackupScheduler.stopChat`)
-- Native layered WebView sliding (`MainActivity` `layers`, `StashApp.openPage` / `closePage`, Android 14+ predictive Back, Android 10–13 `setSystemGestureExclusionRects`), `SwipeBackLayout` on `BackupActivity`, and `EXTRA_PATH == "/chats"` startup when `session()` fails
+- Native layered WebView sliding (`MainActivity` `layers` + per-layer `Page` error panels & `onResume` retry when the server stops during `/chats`, `/` error dropping open layers, `StashApp.openPage` / `closePage`, Android 14+ predictive Back via `stashBackInside()` + `window.stashBack()` with `/chats` `⋮` menu and select mode, Android 10–13 `setSystemGestureExclusionRects`), `SwipeBackLayout` on `BackupActivity`, `"Open chats"` from backup settings with server on and server off followed by `"Try again"` (`chatsPending`), and `EXTRA_PATH` non-replay after process death
 - `ACTION_OPEN_DOCUMENT` WebView uploads on Android 14 (single and multiple files, opening at main storage or selected folder, and whether any needed gallery apps are missing vs `GET_CONTENT`)
 - The `"Waiting for Wi-Fi (Wi-Fi only is on)"` status, `ConnectivityManager.NetworkCallback` refresh, queued Wi-Fi toast, and mobile-data behaviour
-- `SetupActivity` switching to a different server while WhatsApp chat backup is enabled
-- Light and dark mode on the updated `BackupActivity` cards (including the un-restyled WhatsApp card), `FoldersView`, `StatsView`, `SetupActivity`, `MainActivity` connecting/error/Local overlays, `index.html` phone layout/chip fades/thumbnail shine, and `chats.html`
+- `SetupActivity` switching to a different server while WhatsApp chat backup is enabled (verifying `chatEnabled` turns off and key/folder remain kept on a real phone)
+- Light and dark mode on the updated `BackupActivity` cards (including the un-restyled WhatsApp card), `FoldersView`, `StatsView`, `SetupActivity`, `MainActivity` connecting/error/Local overlays, `Banner`, `index.html` phone layout/chip fades/thumbnail shine, and `chats.html`
 - Upgrading from an old v1 `backup.db` to v2, and upgrading from old v1.11.28 `MediaStore` prefs to SAF folders (`FileSource`)
-- Edge cases of `Crypt15.kt` decryption on real `msgstore.db.crypt15` files (`tests/jvm/Crypt15Test.kt` is missing), `WaSource` across WhatsApp vs WhatsApp Business folders, Android 15 `dataSync` foreground service time limits, and WorkManager scheduling over days
+- Edge cases of `Crypt15.kt` decryption on real `msgstore.db.crypt15` files (plus independent `kotlinc` run of `tests/jvm/Crypt15Test.kt`, and missing truncation check once `!inflater.finished()` is implemented), `WaSource` across WhatsApp vs WhatsApp Business folders, Android 15 `dataSync` foreground service time limits, and WorkManager scheduling over days
 
 **On the server:**
-- Permanent repo tests for `POST /api/chats/archive`, `POST /api/chats/mark` (archived & favorite marks, `flags.json` / `archive.json` migration, 5000-id cap, error codes), and system-only chat exclusion / summary rebuild
+- Permanent repo tests for `POST /api/chats/archive`, `POST /api/chats/mark` (archived & favorite marks, `favoriteCount` alignment vs `GET /api/chats`, `flags.json` / `archive.json` migration, 5000-id cap, error codes), and system-only chat exclusion / summary rebuild
 - `tests/jvm/ApiTest.kt` re-run against the latest server and `StashApi.kt` (new thumbnail, chat, and stats methods)
-- Early `ApiError` (`401`/`404`/`413`) on `PUT /api/files/by-hash/<sha>/thumb` over a keep-alive HTTP/1.1 connection
+- Truncated `msgstore.db` import edge cases (server rejects 60%/98% cuts via indexing `message`, but cuts removing only unindexed tables like `message_media` are not caught by `add_snapshot`)
+- Early `ApiError` (`404`, and `401`/`413` against real `chats.py`) on `PUT /api/files/by-hash/<sha>/thumb` over a keep-alive HTTP/1.1 connection (`401` and `413` passed manual run-verification with a stub `chats.py`)
 - Wrong password at login (401), login rate limit (429), logout
 - Upload errors: missing `Content-Length` (411), over the size limit (413; only exercised via the JVM test), low disk (507), client dropping mid-upload
 - Chat import edge cases: concurrent `409` lock, `507` disk-full check, `STASH_CHATS_KEEP=0`, missing optional columns (`chat.subject`, `message.sender_jid_row_id`), `STASH_CHATS_MAX_MB` / `STASH_CHATS_KEEP` defaults on `server.py`

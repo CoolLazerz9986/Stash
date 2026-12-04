@@ -230,13 +230,13 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
     return m;
   }
   mini(90, 470, 340, 52, 'setup browse native', 'SectionPager + BottomNavBar', 'Folders | Stash | Stats; Online & Local mode');
-  mini(90, 532, 340, 52, 'browse download enable chat', 'WebView + layers', 'base / stays alive; /chats & solo chats slide');
+  mini(90, 532, 340, 52, 'browse download enable chat', 'WebView + Page layers', 'base / alive; /chats layers with own error panels');
   mini(90, 594, 340, 52, 'setup browse', 'load() Connecting… & error/Local', '6s timeout, offline fast-fail, Local mode');
   mini(90, 656, 340, 52, 'download', 'DownloadListener', 'file links queue into DownloadService');
   mini(90, 718, 340, 52, 'download enable browse chat', 'Bridge  window.StashApp', 'downloadZip, openSettings, openPage, lockPager');
   mini(90, 780, 340, 52, 'browse', 'WebChromeClient  "Upload from…"', 'added folders or storage root (OPEN_DOCUMENT)');
-  mini(90, 842, 340, 52, 'browse chat', 'Stack swipe & predictive Back', 'pop layer -> dialog -> stashBack() -> leave');
-  mini(90, 904, 340, 52, 'setup browse download chat', 'Events (Banner) & onResume', 'download toasts, reload, EXTRA_PATH -> /chats');
+  mini(90, 842, 340, 52, 'browse chat', 'Stack swipe & predictive Back', 'stashBackInside() -> stashBack() -> pop/leave');
+  mini(90, 904, 340, 52, 'setup browse download chat', 'Banner (Events) & onResume', 'in-app progress/result bar, retry failed pages');
 
   var fv = box(70, 1005, 380, 165, { fill: 'z-box', flows: 'native browse backup' });
   tx(90, 1035, 'FoldersView + PullRefresh', 'h2', fv);
@@ -244,7 +244,7 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
     'SAF browser + subfolder breadcrumbs',
     'Search, Sort & filter, fading type/ext chips',
     'BackupDb badges, local ACTION_VIEW open',
-    'Single-file upload via StashApi (when online)'
+    'Single-file upload (own thread) -> refresh Stash'
   ], 'sm', fv, 22);
 
   var sv = box(70, 1192, 380, 165, { fill: 'z-box', flows: 'native browse setup' });
@@ -259,7 +259,7 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
   /* ---- column 2 (x=530..950): DownloadService+Downloader, BackupActivity, BackupScheduler, SetupActivity, Crypt15, Thumbs ---- */
   var dl = box(530, 420, 420, 150, { fill: 'z-box', flows: 'download' });
   tx(550, 448, 'DownloadService + Downloader', 'h2', dl);
-  tx(550, 472, ['dataSync foreground queue, Cancel & "File N of M"', 'Notify channels + Banner (Events); verifies size'], 'sm', dl, 20);
+  tx(550, 472, ['dataSync foreground queue, Cancel & "File N of M"', 'Notify channels + Banner view (Events); verifies size'], 'sm', dl, 20);
   mini(550, 526, 380, 28, 'download', '', '');
   tx(740, 546, 'saved in Downloads/Stash/', 'mid', null);
 
@@ -287,7 +287,7 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
   tx(550, 1124, [
     'server address + GET /api/session check',
     'or "Continue in Local mode (offline)"',
-    'new server clears key, folder schedule & BackupDb'
+    'new server resets schedules & BackupDb (keeps WA key)'
   ], 'sm', su, 21);
 
   var cr = box(530, 1230, 420, 98, { fill: 'z-box', flows: 'chat' });
@@ -449,7 +449,7 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
   tx(833, 2190, 'Not built yet / open upgrades', 'futt', f2);
   [
     ['Native rewrite of Stash & Chats', 'browsing, viewer, upload & chats (retire WebView)'],
-    ['Visual download banner & bug fixes', 'restore Banner UI, /chats stashBack, Setup chat reset'],
+    ['Crypt15 cut-off check & bug fixes', 'inflater.finished() check, / error layers, stale banner'],
     ['Resumable uploads & Share to Stash', 'byte-range API route + Android share sheet'],
     ['Waveforms, stats, insets & wa.db', 'audio waveforms, targetSdk 35 insets, contact names']
   ].forEach(function (it, i) {
@@ -462,8 +462,8 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
     all: 'Showing everything. Pick a path to see which parts it uses.',
     setup: 'First launch & Local mode: MainActivity finds no server address and opens SetupActivity, which checks GET /api/session via StashApi or lets you enter Local mode (offline). MainActivity shows a "Connecting…" spinner with a 6s timeout and fast offline fail, letting you switch Online/Local anytime.',
     browse: 'Stash & 3 tabs: SectionPager + BottomNavBar swipe between Folders, Stash (/), and Stats. MainActivity keeps / alive while pushing /chats and solo chats as layered WebViews, locks pager swipes via StashApp.lockPager in dialogs/viewer/chips, and opens "Upload from…" on +.',
-    native: 'Folders & Stats: FoldersView browses added SAF folders offline/online (search, Sort & filter, fading type/extension chips, BackupDb badges, ACTION_VIEW, single-file upload via StashApi). StatsView shows Connection, Server stats/chats, Phone & Backup, and StatFs storage with animated cards and PullRefresh.',
-    download: 'Downloads: file links reach DownloadListener and zips use StashApp.downloadZip. DownloadService queues transfers sequentially in a dataSync foreground service using Downloader, shows progress + Cancel + "File N of M" via Notify, posts Events to MainActivity toasts, and saves into Downloads/Stash.',
+    native: 'Folders & Stats: FoldersView browses added SAF folders offline/online (search, Sort & filter, fading type/extension chips, BackupDb badges, ACTION_VIEW, dedicated-thread upload via StashApi that refreshes Stash & Stats). StatsView shows Connection, Server stats/chats, Phone & Backup, and StatFs storage with animated cards and PullRefresh.',
+    download: 'Downloads: file links reach DownloadListener and zips use StashApp.downloadZip. DownloadService queues transfers sequentially in a dataSync foreground service using Downloader, shows progress + Cancel + "File N of M" via Notify, posts Events to the in-app Banner view, and saves into Downloads/Stash.',
     enable: 'Turning backup on: pick SAF folders or enter a 64-digit key + WhatsApp folder, set schedule (Off / 1 / 6 / 12 / 24h) and filters, verify GET /api/session, exchange the WebView cookie at GET /api/app-key, store apiKey in Prefs, and schedule WorkManager via BackupScheduler.',
     backup: 'Folder backup: BackupWorker walks chosen SAF folders via FileSource + FileFilter (or one-off PickedFiles), skips 0-byte files and files over maxBytes as "too big", checks BackupDb, hashes and checks GET /api/files/by-hash/<sha256>, uploads with X-Sha256, and sends 320 px JPEG previews via Thumbs + putThumb.',
     chat: 'WhatsApp chat backup (v1): ChatBackupWorker checks GET /api/chats/status, finds the newest msgstore*.crypt15 via WaSource (SAF), streams decryption with Crypt15 into cacheDir/wa-decrypted.db while hashing, POSTs to /api/chats/import if changed, and backs up SHA-256-matched chat media (X-Source: whatsapp) + Thumbs previews.'

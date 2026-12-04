@@ -103,6 +103,11 @@ class SetupActivity : ComponentActivity() {
             prefs.apiKey = ""
             BackupDb(this).clear()
             BackupScheduler.cancelRun(this)
+            // Chat backup too, or it keeps running against the new server with no key. WhatsApp key and folder are kept.
+            if (prefs.chatEnabled) prefs.chatStatus = "Off: the server changed. Switch chat backup on again."
+            prefs.chatEnabled = false
+            prefs.chatDone = ""
+            BackupScheduler.applyChat(this) // off: cancels the scheduled and the queued chat run
         }
         prefs.localMode = false
         prefs.serverUrl = base

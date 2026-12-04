@@ -35,7 +35,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -72,12 +71,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var localBox: LinearLayout
     private lateinit var localSubText: TextView
 
-    private val layers = ArrayList<WebView>() // pages on top of the files page, last = the one showing
+    private val layers = ArrayList<Page>() // pages on top of the files page, last = the one showing
     private var moving = false // a page slide is running
     private var backDragging = false // the system back gesture is dragging the top page
+    private var backGesture = 0 // drops a page's late answer once its Back gesture is over
+    private lateinit var banner: Banner
     @Volatile private var webPagerLocked = false // set by index.html while a viewer/dialog/chips drag is active
     private var base = ""
     private var hasError = false
+    private var serverOk = false // the last server check succeeded
+    private var chatsPending = false // open /chats once the server check succeeds
     private var loadToken = 0
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var chooserDialog: AlertDialog? = null // the "Upload from…" menu, while it is open
@@ -102,9 +105,15 @@ class MainActivity : ComponentActivity() {
      */
     private val pageBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackStarted(backEvent: BackEventCompat) {
-            if (moving || layers.isEmpty()) return
-            backDragging = true
-            moving = true
+            val c = layers.lastOrNull() ?: return
+            if (moving) return
+            val gesture = ++backGesture
+            // Drag the page only if Back would leave it. With a menu or select mode open, the page handles Back itself.
+            c.web.evaluateJavascript("!!(window.stashBackInside&&window.stashBackInside())") { inside ->
+                if (gesture != backGesture || moving || inside == "true" || c !== layers.lastOrNull()) return@evaluateJavascript
+                backDragging = true
+                moving = true
+            }
         }
 
         override fun handleOnBackProgressed(backEvent: BackEventCompat) {
@@ -113,17 +122,19 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun handleOnBackPressed() {
+            backGesture++
             val c = layers.lastOrNull() ?: return
             if (backDragging) {
                 backDragging = false
                 moving = false
                 slideTop(c, false, 220L) // carry on from where the finger left it
-            } else {
-                closePage()
+            } else if (!moving) {
+                pageGoBack(c)
             }
         }
 
         override fun handleOnBackCancelled() {
+            backGesture++
             if (!backDragging) return
             backDragging = false
             moving = false
@@ -131,10 +142,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** While this screen shows, download results appear here as toasts instead of notifications. */
-    private val showEvent: (Events.Msg) -> Unit = { m ->
-        if (m.kind != Events.Kind.PROGRESS) Toast.makeText(this, m.text, Toast.LENGTH_LONG).show()
-    }
+    /** While this screen shows, download progress and results appear in the [Banner] instead of result notifications. */
+    private val showEvent: (Events.Msg) -> Unit = { m -> if (::banner.isInitialized) banner.show(m) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -175,14 +184,14 @@ class MainActivity : ComponentActivity() {
         // added last, so it is asked first whenever it is enabled
         onBackPressedDispatcher.addCallback(this, pageBack)
 
-        if (intent.getStringExtra(EXTRA_PATH) == "/chats" && prefs.serverUrl.isNotEmpty()) {
-            prefs.localMode = false
-        }
+        // Only on a fresh start: a screen restored after process death gets the same intent again.
+        val openChats = savedInstanceState == null && intent.getStringExtra(EXTRA_PATH) == "/chats" && prefs.serverUrl.isNotEmpty()
+        if (openChats) prefs.localMode = false
         if (prefs.localMode || prefs.serverUrl.isEmpty()) {
             showLocalVault()
         } else {
+            chatsPending = openChats
             load("/", true)
-            if (intent.getStringExtra(EXTRA_PATH) == "/chats") openPage("/chats", false)
         }
     }
 
@@ -193,8 +202,12 @@ class MainActivity : ComponentActivity() {
         val path = intent.getStringExtra(EXTRA_PATH)
         if (path == "/chats" && ::web.isInitialized && prefs.serverUrl.isNotEmpty()) {
             selectSection(1, false)
-            if (prefs.localMode) setLocalMode(false)
-            openPage("/chats", false)
+            if (!prefs.localMode && serverOk && !hasError) {
+                openPage("/chats", false)
+            } else {
+                chatsPending = true
+                if (prefs.localMode) setLocalMode(false) else if (hasError) load()
+            }
         }
     }
 
@@ -228,16 +241,22 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                if (view !== web && view !in layers) return
-                hasError = false
-                if (!isChats) webPagerLocked = false
+                if (view === web) {
+                    hasError = false
+                    webPagerLocked = false
+                } else {
+                    pageOf(view)?.failed = false
+                }
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (view !== web && view !in layers) return
-                if (request.isForMainFrame) {
+                if (!request.isForMainFrame) return
+                val problem = unreachable(base, error.description.toString())
+                if (view === web) {
                     hasError = true
-                    showError("Can't reach $base\n\n${error.description}\n\nIs the server running and is this phone on the same network?")
+                    showError(problem)
+                } else {
+                    pageOf(view)?.showFailure(problem) // only this page: the ones under it stay as they are
                 }
             }
 
@@ -247,9 +266,12 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                if (view !== web && view !in layers) return
-                if (!hasError) errorBox.visibility = View.GONE
-                if (view === web) hideLoading()
+                if (view === web) {
+                    if (!hasError) errorBox.visibility = View.GONE
+                    hideLoading()
+                } else {
+                    pageOf(view)?.let { if (!it.failed) it.clearFailure() }
+                }
                 CookieManager.getInstance().flush()
             }
         }
@@ -307,21 +329,8 @@ class MainActivity : ComponentActivity() {
 
         web = newWebView(false)
 
-        errorText = Ui.body(this).apply { textSize = 16f; gravity = Gravity.CENTER }
-        errorBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-            setBackgroundColor(p.bg)
-            visibility = View.GONE
-            addView(errorText)
-            addView(Ui.gap(this@MainActivity, 16))
-            addView(Ui.button(this@MainActivity, "Try again", Ui.Kind.PRIMARY) { load() })
-            addView(Ui.button(this@MainActivity, "Switch to Local mode") { setLocalMode(true) })
-            addView(Ui.button(this@MainActivity, "Change server") {
-                startActivity(Intent(this@MainActivity, SetupActivity::class.java))
-            })
-        }
+        errorText = errorLabel()
+        errorBox = errorPanel(errorText) { load() }
 
         loadingText = Ui.muted(this).apply { gravity = Gravity.CENTER }
         loadingBox = LinearLayout(this).apply {
@@ -391,7 +400,10 @@ class MainActivity : ComponentActivity() {
             db = db,
             onPickFolder = { addFolderPicker.launch(null) },
             onModeClick = { showModeDialog() },
-            onUploadDone = { statsView.refresh(fetchRemote = !prefs.localMode) },
+            onUploadDone = {
+                statsView.refresh(fetchRemote = !prefs.localMode)
+                refreshVaultList()
+            },
         )
 
         statsView = StatsView(
@@ -414,8 +426,8 @@ class MainActivity : ComponentActivity() {
             setPages(foldersView, stack, statsView)
             onPageChanged = { idx ->
                 bottomBar.setSelected(idx)
-                if (idx == 0) foldersView.refresh()
-                else if (idx == 2) statsView.refresh(fetchRemote = !prefs.localMode && prefs.serverUrl.isNotEmpty())
+                if (idx != 1) chatsPending = false
+                refreshSection(idx)
             }
         }
 
@@ -423,19 +435,57 @@ class MainActivity : ComponentActivity() {
             selectSection(idx, true)
         }
 
+        banner = Banner(this)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(p.bg)
             addView(pager, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(banner)
             addView(bottomBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         setContentView(root)
     }
 
+    private fun errorLabel(): TextView = Ui.body(this).apply { textSize = 16f; gravity = Gravity.CENTER }
+
+    private fun unreachable(server: String, problem: String) =
+        "Can't reach $server\n\n$problem\n\nIs the server running and is this phone on the same network?"
+
+    /** The "can't reach the server" screen, for the files page and for each page on top of it. */
+    private fun errorPanel(label: TextView, retry: () -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setPadding(dp(24), dp(24), dp(24), dp(24))
+        setBackgroundColor(Ui.pal(this@MainActivity).bg)
+        visibility = View.GONE
+        addView(label)
+        addView(Ui.gap(this@MainActivity, 16))
+        addView(Ui.button(this@MainActivity, "Try again", Ui.Kind.PRIMARY) { retry() })
+        addView(Ui.button(this@MainActivity, "Switch to Local mode") { setLocalMode(true) })
+        addView(Ui.button(this@MainActivity, "Change server") {
+            startActivity(Intent(this@MainActivity, SetupActivity::class.java))
+        })
+    }
+
+    /** The Stash section's file list, fetched again in place (no page reload, so scroll, search and filters stay). */
+    private fun refreshVaultList() {
+        if (prefs.localMode || hasError || !serverOk) return
+        web.evaluateJavascript("if(typeof refresh==='function')refresh()", null)
+    }
+
     private fun selectSection(index: Int, animate: Boolean) {
-        if (index != 1 && layers.isNotEmpty()) removeAllPages()
+        if (index != 1) {
+            chatsPending = false // the user went elsewhere while the server was still being reached
+            if (layers.isNotEmpty()) removeAllPages()
+        }
+        val sameSection = pager.current == index
         pager.select(index, animate)
         bottomBar.setSelected(index)
+        if (sameSection) refreshSection(index) // a change of section is refreshed by onPageChanged, once
+    }
+
+    private fun refreshSection(index: Int) {
         if (index == 0) foldersView.refresh()
         else if (index == 2) statsView.refresh(fetchRemote = !prefs.localMode && prefs.serverUrl.isNotEmpty())
     }
@@ -483,6 +533,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showLocalVault() {
         webPagerLocked = false // Local mode has no page to own the swipe: never keep the sections locked from the last one
+        chatsPending = false
         hasError = false
         errorBox.visibility = View.GONE
         hideLoading()
@@ -501,6 +552,43 @@ class MainActivity : ComponentActivity() {
     /** The files page moves a little the other way while a page slides over it (same 24% as the website's own slide). */
     private val parallax = 0.24f
 
+    /** A page on top of the files page: its WebView, and its own error screen, so a failure here leaves the others alone. */
+    private inner class Page(val web: WebView, private val url: String) : FrameLayout(this@MainActivity) {
+        var failed = false
+        private var error: View? = null
+        private val label by lazy { errorLabel() }
+
+        init {
+            addView(web)
+        }
+
+        fun load() = web.loadUrl(url)
+
+        fun showFailure(message: String) {
+            failed = true
+            label.text = message
+            val box = error ?: errorPanel(label) { retry() }.also {
+                it.isClickable = true // swallow touches so the failed page underneath is not poked
+                error = it
+                addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+            box.visibility = View.VISIBLE
+        }
+
+        fun clearFailure() {
+            error?.visibility = View.GONE
+        }
+
+        /** Loads this page again. The error screen stays until the load finishes, so no browser error page flashes. */
+        fun retry() {
+            failed = false
+            label.text = "Connecting to $base…"
+            load()
+        }
+    }
+
+    private fun pageOf(view: WebView): Page? = layers.firstOrNull { it.web === view }
+
     /** The page under the top one (the files page when only one page is on top). */
     private fun below(): View = if (layers.size >= 2) layers[layers.size - 2] else web
 
@@ -518,11 +606,11 @@ class MainActivity : ComponentActivity() {
         if (moving || !::web.isInitialized || prefs.localMode) return
         if (path == "/chats" && layers.isNotEmpty()) return // already open
         val under = layers.lastOrNull() ?: web
-        val c = newWebView(true)
+        val c = Page(newWebView(true), base + path)
         layers.add(c)
         layersChanged()
-        stack.addView(c, stack.indexOfChild(errorBox)) // above the other pages, below the error screen
-        c.loadUrl(base + path)
+        stack.addView(c, stack.indexOfChild(errorBox)) // above the other pages, below the files page's error screen
+        c.load()
         val w = stack.width.toFloat()
         if (!animate || w <= 0f) {
             under.translationX = -w * parallax
@@ -542,6 +630,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The Back button: the page first gets to close its menu or leave select mode ([window.stashBack] in chats.html). */
+    private fun pageGoBack(c: Page) {
+        if (c.failed) {
+            closePage()
+            return
+        }
+        c.web.evaluateJavascript("!!(window.stashBack&&window.stashBack())") { handled ->
+            if (handled != "true" && c === layers.lastOrNull()) closePage() // still loading, or not a chats page
+        }
+    }
+
     /** The top page slides out to the right and is thrown away (opened again, it is built fresh with fresh data). */
     private fun closePage() {
         val c = layers.lastOrNull() ?: return
@@ -550,7 +649,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Animate from wherever the drag left it: [open] = back to fully open, otherwise out to the right and gone. */
-    private fun slideTop(c: WebView, open: Boolean, baseMs: Long) {
+    private fun slideTop(c: Page, open: Boolean, baseMs: Long) {
         val w = stack.width.toFloat().coerceAtLeast(1f)
         val under = below()
         val remaining = (if (open) c.translationX else w - c.translationX) / w // 0..1 of the screen still to travel
@@ -571,12 +670,13 @@ class MainActivity : ComponentActivity() {
             .withEndAction { finish() }.start()
     }
 
-    private fun removePage(c: WebView) {
+    private fun removePage(c: Page) {
         layers.remove(c)
         layersChanged()
         stack.removeView(c)
-        c.stopLoading()
-        c.destroy()
+        c.web.stopLoading()
+        c.removeView(c.web)
+        c.web.destroy()
         if (layers.isEmpty()) web.translationX = 0f
     }
 
@@ -588,7 +688,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Both pages follow the finger: the top one by [dx], the one under it by a fraction of it (parallax). */
-    private fun drag(c: WebView, dx: Float) {
+    private fun drag(c: Page, dx: Float) {
         val w = stack.width.toFloat().coerceAtLeast(1f)
         val x = dx.coerceIn(0f, w)
         c.translationX = x
@@ -769,6 +869,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         hasError = false
+        serverOk = false
         errorBox.visibility = View.GONE
         localBox.visibility = View.GONE
         showLoading(base)
@@ -786,7 +887,7 @@ class MainActivity : ComponentActivity() {
                 if (isFinishing || isDestroyed || token != loadToken || prefs.localMode) return@postDelayed
                 hasError = true
                 web.stopLoading()
-                showError("Can't reach $server\n\n$problem\n\nIs the server running and is this phone on the same network?")
+                showError(unreachable(server, problem))
             }, wait)
         }
         if (!hasNetwork()) { // Wi-Fi and mobile data both off: nothing to wait for
@@ -808,6 +909,11 @@ class MainActivity : ComponentActivity() {
                     settled = true
                     if (!keepChats) { removeAllPages(); moving = false; backDragging = false }
                     web.loadUrl(target)
+                    serverOk = true
+                    if (chatsPending) {
+                        chatsPending = false
+                        openPage("/chats", false)
+                    }
                 } else {
                     fail(problem)
                 }
@@ -821,6 +927,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onResume() {
+        if (::banner.isInitialized) banner.hide() // whatever it showed before is old; a running download repaints it
         Events.listen(showEvent)
         super.onResume()
         if (!::web.isInitialized) return
@@ -832,6 +939,8 @@ class MainActivity : ComponentActivity() {
             showLocalVault()
         } else if (url != base || hasError) {
             load()
+        } else {
+            layers.filter { it.failed }.forEach { it.retry() } // reconnect only the pages that had failed
         }
         foldersView.refresh()
         statsView.refresh(fetchRemote = !prefs.localMode && url.isNotEmpty() && pager.current == 2)
@@ -847,7 +956,7 @@ class MainActivity : ComponentActivity() {
         chooserDialog?.dismiss()
         if (::foldersView.isInitialized) foldersView.destroy()
         if (::statsView.isInitialized) statsView.destroy()
-        layers.forEach { it.destroy() }
+        layers.forEach { it.web.destroy() }
         if (::web.isInitialized) web.destroy()
         super.onDestroy()
     }

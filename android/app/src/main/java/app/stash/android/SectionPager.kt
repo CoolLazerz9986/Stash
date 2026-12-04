@@ -243,7 +243,7 @@ class SectionPager(ctx: Context, initialPage: Int = 1) : FrameLayout(ctx) {
         showAllForMove()
         animating = true
         val ease = DecelerateInterpolator(1.5f)
-        val remaining = abs((target * w - (target * w - dragDx)) / w).coerceIn(0.35f, 1f)
+        val remaining = abs(pages[target].translationX / w).coerceIn(0.35f, 1f) // how far the target page still has to travel
         val ms = (240f * remaining).toLong().coerceIn(120L, 260L)
         var finished = 0
         val id = ++settleId

@@ -321,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             fn()
         except ApiError as e:
-            if self.command in ("POST", "PATCH"):
+            if self.command in ("POST", "PATCH", "PUT"):
                 self.close_connection = True  # request body may be unread
             self._json(e.status, {"error": e.message}, {"Connection": "close"} if self.close_connection else None)
         except (BrokenPipeError, ConnectionResetError, socket.timeout, TimeoutError):

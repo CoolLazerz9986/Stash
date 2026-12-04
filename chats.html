@@ -553,6 +553,7 @@ addEventListener('touchcancel', () => { stopMove(); if (drag && drag.on) settleD
 
 /* The Android app calls this when the back gesture / back button is used. true = handled here.
    An open chat on a narrow screen slides closed; anywhere else this page slides back to the files page. */
+window.stashBackInside = () => !SOLO && (narrowOpen() || !$('#menu').hidden || !!sel); // would Back stay on this page?
 window.stashBack = function () {
   if (SOLO) { StashApp.closePage(); return true; }
   if (narrowOpen()) { slideCloseChat(); return true; }

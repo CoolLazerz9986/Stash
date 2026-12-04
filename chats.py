@@ -290,7 +290,7 @@ def overview():
         c["archived"] = c.get("jid") in f["archived"]
         c["favorite"] = c.get("jid") in f["favorite"]
     return {"snapshot": cur, "chats": chats,
-            "archivedCount": sum(1 for c in chats if c["archived"]), "favoriteCount": sum(1 for c in chats if c["favorite"])}
+            "archivedCount": sum(1 for c in chats if c["archived"]), "favoriteCount": sum(1 for c in chats if c["favorite"] and not c["archived"])}
 
 
 def _tables(db):
