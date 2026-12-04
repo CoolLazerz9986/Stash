@@ -18,7 +18,7 @@ Starts a throw-away server on port 18099 with a temp data folder and password, t
 - **Old behaviour still works:** cookie upload without checksum, duplicate names (`a (1).txt`), rename, `Range` (206), zip, delete, index page served.
 - **Rate limiting:** wrong keys give 401, then 429; the right key is also refused while blocked.
 
-Last run recorded in reports: **32 passed, 0 failed** (re-run on `f33f56f` in `report-frontend3.txt`, after `chats.py` and `X-Source` were added). Not yet formally re-run on the final `test2-dev` commit after thumbnail routes (`THUMBS`) were added.
+Last run recorded in reports: **32 passed, 0 failed** (`report update 19 / report-frontend4.txt`).
 
 Takes a while on purpose: every wrong key on a normal route costs the server a 0.6 s delay.
 
@@ -28,7 +28,7 @@ Takes a while on purpose: every wrong key on a normal route costs the server a 0
 python3 tests/test_session_counted.py
 ```
 
-Covers a wrong key on `GET /api/session`, the 10-miss limit, a 16-character key, and a server with no password. 13 checks. Last run recorded in reports: **13 passed, 0 failed** (on `f33f56f` in `report-frontend3.txt`). Not yet formally re-run on the final `test2-dev` commit after thumbnail routes were added.
+Covers a wrong key on `GET /api/session`, the 10-miss limit, a 16-character key, and a server with no password. 13 checks. Last run recorded in reports: **13 passed, 0 failed** (`report update 19 / report-frontend4.txt`).
 
 ### WhatsApp chat vault (`tests/test_chats.py`)
 
@@ -44,7 +44,8 @@ Starts throw-away servers on ports 18114 (`STASH_CHATS_KEEP=2`) and 18115 (`STAS
 - **Validation & pruning:** re-importing identical bytes returns `201` with `duplicate: true` and stores no extra snapshot; wrong `X-Sha256` (422), non-SQLite (422), SQLite missing WhatsApp tables (422), missing `Content-Length` (411/400), and `tmp/` clean after failures; newer snapshots replace the active view; `STASH_CHATS_KEEP=2` prunes the oldest `.db` and `.json`; `/api/files` and `/api/session` stay untouched.
 - **Chat size limit:** over `STASH_CHATS_MAX_MB` returns `413`; `/api/chats/status` reports `maxBytes`.
 
-Last run recorded in reports: **31 passed, 0 failed** (on `f33f56f` in `report-frontend3.txt`). Not yet formally re-run on the final `test2-dev` commit. Note: an identical duplicate `test_chats.py` is currently sitting at the repo root (`test_chats.py`); running that root copy fails because `parent.parent / "server.py"` resolves outside the repo (tracked in `TASKS.md`).
+Last run recorded in reports: **31 passed, 0 failed** (`report update 19 / report-frontend4.txt`).
+*(Archive/favorites routes `POST /api/chats/archive` and `POST /api/chats/mark`, plus system-only chat exclusion and summary rebuild, were tested in throwaway engineer scripts — 10/10 and 23/23 passing — and do not yet have permanent repo tests.)*
 
 ### File thumbnails (`tests/test_thumbs.py`)
 
@@ -59,7 +60,7 @@ Starts a throw-away server on port 18116 and runs 13 checks:
 - Validation: non-JPEG rejected (`422`), over 128 KB rejected (`413`), unknown SHA-256 rejected (`404` with nothing stored), unknown file ID returns `404`, and `tmp/` stays empty.
 - Deleting the last file with that SHA-256 removes the stored preview from `thumbs/`.
 
-**Last run:** not yet run or reported on `test2-dev`.
+Last run recorded in reports: **13 passed, 0 failed** (`report update 19 / report-frontend4.txt`).
 
 ### WhatsApp chat media & `X-Source` tags (`tests/test_chat_media.py`)
 
@@ -75,12 +76,14 @@ Starts a throw-away server on port 18115 with a synthetic `msgstore.db` containi
 - Message previews: `GET /api/chats/thumb/<id>` serves `message_thumbnail` bytes (`image/jpeg`), returns `404` when absent, and requires auth (`401`).
 - Filtering & dedupe: `?source=whatsapp` and `?source=` filter `/api/files` while `stats.count` covers every file; `/api/files/by-hash/<sha>` still matches tagged files.
 
-Last run recorded in reports: **18 passed, 0 failed** (on `f33f56f` in `report-frontend3.txt`). Not yet formally re-run on the final `test2-dev` commit after thumbnail routes were added.
+Last run recorded in reports: **18 passed, 0 failed** (`report update 19 / report-frontend4.txt`).
 
 ## Front-end (browser checks)
 
-- **Large-vault & chat observer scroll (`report-frontend4.txt`):** tested by the engineer in headless Chromium on a real server before thumbnail generation was added: 600 files (72 built first, scrolled to all 600, no errors) and a 450-message chat (started at 100, scrolled up to load all 450, no errors).
-- Everything else in `index.html` and `chats.html` (phone layout, browser thumbnail upload, inline chat media layout, animations, swipe gestures) is checked by inspection or by hand only.
+- **Large-vault & chat observer scroll (`v1.11.28`):** tested by the engineer in headless Chromium on a real server before thumbnail generation was added: 600 files (72 built first, scrolled to all 600, no errors) and a 450-message chat (started at 100, scrolled up to load all 450, no errors).
+- **Mobile viewer swipe, preload, zoom, video & audio (`report update 13`):** tested by the engineer in Chromium at a phone width against a live server: finger-following swipe, short drag spring-back, preloading 4 nearby images under 5 MB, pinch zoom (5×), double-tap zoom (2.5×), panned drag, single-tap chrome toggle, video middle swipe vs bottom 72 px controls, custom audio play/pause/seek/speed, audio seek-bar swipe exclusion, and opening the list-view audio `⋮` menu (the 4 audio menu actions themselves were not run). Zoom also confirmed working by owner test (`report-frontend3.txt`).
+- **Chat archive & favorites menu (`report update 19`):** tested by the engineer in headless Chromium against a real server (**17/17 passing**): 3-dot menu, `All chats` / `Favorites` / `Archived` views, select mode, cancel, confirm, archive, restore, and persistence after reload.
+- **No automated tests cover:** type and extension menu items (`View` popup sub-menus), extension chip (`#chips` start chip & chip-row edge fade), neutral thumbnail shimmer + 180 ms reveal delay, 150 ms viewer loading spinner, pull-to-refresh `#ptr`, `#moreBtn` `Refresh`, phone layout (`#fab`, `#viewBtn`, long-press selection, bottom upload sheet, `#srcSel`), browser thumbnail generation, inline chat media layout, splash/`#busy` indicators, or real-device Back/touch gestures.
 
 ## Android HTTP client against a live server (optional, needs a JDK + Kotlin compiler)
 
@@ -96,7 +99,7 @@ It needs `org.json` on the classpath (the Android SDK jar only has stubs) and th
 
 The classpath needs the compiled `ApiTest` classes, `org.json` and `kotlin-stdlib.jar`. The tester checked the variables with a fake java. If the java binary is missing, the script ends with a raw Python traceback instead of a message (see `TASKS.md`).
 
-Last run: all 12 checks passed (the earlier author's record, before `StashApi.chatStatus`, `putThumb`, and `source` upload parameters were added). The tester and the scribe have not run `ApiTest.kt`.
+Last run: all 12 checks passed (the earlier author's record, before `StashApi.chatStatus`, `putThumb`, `source`, `fetchStats`, and `fetchChatSnapshot` were added). The tester and the scribe have not run `ApiTest.kt`. (`FileFilter.kt` passed its temporary JVM checks during the `test2-dev` backup overhaul, and `index.html` / `chats.html` script blocks passed `node --check`.)
 
 `Crypt15.kt` also mentions `tests/jvm/Crypt15Test.kt` in its header comment, but `tests/jvm/Crypt15Test.kt` is missing from the repository.
 
@@ -104,28 +107,32 @@ Last run: all 12 checks passed (the earlier author's record, before `StashApi.ch
 
 The GitHub Actions workflow (`.github/workflows/build-apk.yml`) only builds the debug APK, and only on pushes to `main` or `master` (on any other branch, press "Run workflow" by hand). It does not run any test script. Run them by hand before pushing server or `StashApi.kt` changes.
 
-*(Note: `.github/workflows/build-apk.yml`, `AndroidManifest.xml`, and `android/app/src/main/res/...` were not part of the `test2-dev` files reviewed by the scribe.)*
-
 ## What is NOT tested
 
 This is the lasting list. The handoff in `TASKS.md` only holds what the latest reports added, and points here for the rest.
 
-**On the phone.** The owner built the debug APK and ran photo/video backup, `ACCESS_MEDIA_LOCATION` check, and WhatsApp `crypt15` decryption + viewing on one phone (Infinix X6882, Android 14) over a Wi-Fi router. Everything else on the phone is unverified:
+**On the phone.** The owner built the debug APK on `v1.11.28` and ran initial photo/video backup, WhatsApp `crypt15` decryption + viewing, and later image zoom on one phone (Infinix X6882, Android 14) over a Wi-Fi router. Everything else on the phone is unverified:
 - Other phones and Android versions
+- A clean Gradle `./gradlew assembleDebug` build and phone run covering all `v1.12.03` Kotlin additions and changes (`MainActivity.kt`, `SectionPager.kt`, `FoldersView.kt`, `StatsView.kt`, `PullRefresh.kt`, `SetupActivity.kt`, `BackupActivity.kt`, `BackupScheduler.kt`, `BackupWorker.kt`, `FileSource.kt`, `FileFilter.kt`, `PickedFiles.kt`, `DownloadService.kt`, `Downloader.kt`, `Notify.kt`, `Banner.kt`, `Ui.kt`, `Prefs.kt`, `StashApi.kt`, `BackupDb.kt`)
+- `DownloadService` foreground downloads (files and zips, `"File N of M"` multi-download counter, notification Cancel button, notifications turned off, background behaviour, incomplete-size rejection, `MainActivity` toast feedback)
+- Three-section `SectionPager` / `BottomNavBar` navigation and Online/Local mode switching (`SetupActivity` `"Continue in Local mode"`, mode pill menu, error screen Local-mode switch, `"Can't reach server"` empty-space swipe, and `StashApp.lockPager` when swiping images/videos, opening dialogs, or scrolling `#chips`)
+- `FoldersView` SAF folder browsing, `"Search folders/files"`, `Sort & filter` menu, type + extension chips with fading scroll edges, 44 dp control/button alignment, `PullRefresh`, `ACTION_VIEW` local file open, and single-file upload to Stash
+- `StatsView` live server stats + file-type breakdown + chat snapshot (with both API-key and WebView-cookie auth), card height transitions, `PullRefresh`, and 3-dot `Refresh` menu
+- `MainActivity` `"Connecting to <server>…"` spinner (6 s hard `"Timed out."` deadline, airplane-mode `"No network connection."` fast-fail, `0.5 s` retry hold) and `"Upload from…"` chooser menu (`EXTRA_INITIAL_URI` folder hint vs `"Choose from all storage"`)
+- SAF folder backup (`FileSource`, `FileFilter` types + excluded extensions, `"Include files already in these folders"`, schedule Off / 1 / 6 / 12 / 24h, `"Back up now"` / `"Cancel backup"` switching + pause until midnight, `"Select files to back up"` `PickedFiles` 500/120 URI limits and Wi-Fi queue/cancel behaviour, GPS EXIF retention via SAF, and WhatsApp `"Back up chats now"` / `"Cancel backup"` switching)
 - `Thumbs.kt` thumbnail generation & upload (`PUT /api/files/by-hash/<sha>/thumb`) for images (EXIF rotation) and videos, and `index.html` browser-side canvas thumbnail generation
-- `ChatBackupWorker` media pass (`MediaIndex`, `WaSource.findMediaRoot`, SHA-256 verification against `message_media.file_hash`, `X-Source: whatsapp`, `"Back up older media…"` 7–365 days, `"Stop"` / `BackupScheduler.stopChat`)
+- `ChatBackupWorker` media pass (`MediaIndex`, `WaSource.findMediaRoot`, SHA-256 verification against `message_media.file_hash`, `X-Source: whatsapp`, `"Back up older media…"` 7–365 days, `BackupScheduler.stopChat`)
 - Native layered WebView sliding (`MainActivity` `layers`, `StashApp.openPage` / `closePage`, Android 14+ predictive Back, Android 10–13 `setSystemGestureExclusionRects`), `SwipeBackLayout` on `BackupActivity`, and `EXTRA_PATH == "/chats"` startup when `session()` fails
-- `ACTION_OPEN_DOCUMENT` WebView uploads on Android 14 (single and multiple files, opening at main storage after picking the WhatsApp folder, and whether any needed gallery apps are missing vs `GET_CONTENT`)
+- `ACTION_OPEN_DOCUMENT` WebView uploads on Android 14 (single and multiple files, opening at main storage or selected folder, and whether any needed gallery apps are missing vs `GET_CONTENT`)
 - The `"Waiting for Wi-Fi (Wi-Fi only is on)"` status, `ConnectivityManager.NetworkCallback` refresh, queued Wi-Fi toast, and mobile-data behaviour
 - `SetupActivity` switching to a different server while WhatsApp chat backup is enabled
-- Light and dark mode on the updated `BackupActivity` cards (including the un-restyled WhatsApp card), `MainActivity` error overlay text colour, `index.html` phone layout, and `chats.html`
-- A phone where `ACCESS_MEDIA_LOCATION` was denied, and a geotagged photo compared with its backup
-- Upgrading from an old v1 `backup.db` to v2
-- Edge cases of `Crypt15.kt` decryption on real `msgstore.db.crypt15` files (`tests/jvm/Crypt15Test.kt` is missing), `WaSource` across WhatsApp vs WhatsApp Business folders, the foreground notification, `Downloader`, and WorkManager scheduling over days
-- Formal Gradle build / test report covering the latest Kotlin changes (`Crypt15.kt`, `WhatsAppBackup.kt`, `Thumbs.kt`, `SwipeBack.kt`, `MainActivity.kt`, `BackupActivity.kt`, `BackupScheduler.kt`, `Prefs.kt`, `StashApi.kt`)
+- Light and dark mode on the updated `BackupActivity` cards (including the un-restyled WhatsApp card), `FoldersView`, `StatsView`, `SetupActivity`, `MainActivity` connecting/error/Local overlays, `index.html` phone layout/chip fades/thumbnail shine, and `chats.html`
+- Upgrading from an old v1 `backup.db` to v2, and upgrading from old v1.11.28 `MediaStore` prefs to SAF folders (`FileSource`)
+- Edge cases of `Crypt15.kt` decryption on real `msgstore.db.crypt15` files (`tests/jvm/Crypt15Test.kt` is missing), `WaSource` across WhatsApp vs WhatsApp Business folders, Android 15 `dataSync` foreground service time limits, and WorkManager scheduling over days
 
-**On the server** (unverified or not formally re-run on the final `test2-dev` commit):
-- Formal run of `tests/test_thumbs.py`, plus re-run of `tests/test_server.py`, `tests/test_session_counted.py`, `tests/test_chats.py`, `tests/test_chat_media.py`, and `tests/jvm/ApiTest.kt` against the final `test2-dev` / pre-merge commit
+**On the server:**
+- Permanent repo tests for `POST /api/chats/archive`, `POST /api/chats/mark` (archived & favorite marks, `flags.json` / `archive.json` migration, 5000-id cap, error codes), and system-only chat exclusion / summary rebuild
+- `tests/jvm/ApiTest.kt` re-run against the latest server and `StashApi.kt` (new thumbnail, chat, and stats methods)
 - Early `ApiError` (`401`/`404`/`413`) on `PUT /api/files/by-hash/<sha>/thumb` over a keep-alive HTTP/1.1 connection
 - Wrong password at login (401), login rate limit (429), logout
 - Upload errors: missing `Content-Length` (411), over the size limit (413; only exercised via the JVM test), low disk (507), client dropping mid-upload
@@ -136,6 +143,8 @@ This is the lasting list. The handoff in `TASKS.md` only holds what the latest r
 - Server restart behaviour: leftover `tmp/` files deleted, `STASH_API_KEY` override, password-less mode
 - Anything on a slow or network-mounted `STASH_DATA`
 
-**Front-end.** Neither `index.html` nor `chats.html` has automated tests for the phone layout (`#fab`, `#moreBtn`, `#viewBtn`, long-press selection, bottom upload sheet, `#srcSel`, swipe in viewer, tap-to-hide), browser thumbnail generation, inline chat media rendering, splash/`#busy` indicators, or animations/reduced motion.
+**Front-end (real phone & untested views):**
+- `index.html` on a real phone inside the Android WebView: 5× pinch/double-tap zoom, video swiping outside bottom 72 px + seeking + fullscreen, custom audio player + 4 audio `⋮` list actions across audio formats, shorter nested `View` popup + extension chip, chip-row edge fade, neutral thumbnail shimmer + 180 ms reveal delay, 150 ms viewer loading spinner, `#ptr` pull-to-refresh + `#moreBtn` `Refresh`, phone selection/upload sheet, and browser thumbnail generation
+- `chats.html` on a real phone inside the Android WebView (3-dot archive/favorites menu, batch select-and-confirm bar, Android Back gesture, narrow-screen row layout, inline chat media, and reduced motion)
 
-**Diagrams.** `stash-architecture.html` and `stash-android-architecture.html` were updated by the scribe to match `test2-dev` and were not rendered in a browser.
+**Diagrams.** `stash-architecture.html` and `stash-android-architecture.html` were updated by the scribe to match `v1.12.03` and were not rendered in a browser.
