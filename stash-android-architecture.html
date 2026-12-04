@@ -216,7 +216,7 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
   /* ================= PHONE (3 columns with 80px and 110px gutters + 65px right gutter) ================= */
   box(40, 340, 1515, 1100, { fill: 'z-client', r: 18, amp: 2.6 });
   tx(70, 376, 'Phone', 'zone');
-  tx(170, 376, 'Android 10+, Kotlin (hybrid build: WebView + native screens)', 'lab');
+  tx(170, 376, 'Android 10+, Kotlin (native screens + WebView until replaced)', 'lab');
 
   /* ---- column 1 (x=70..450): MainActivity + FoldersView + StatsView ---- */
   var ma = box(70, 420, 380, 560, { fill: 'z-box', flows: 'setup browse native download enable chat' });
@@ -409,7 +409,7 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
   tx(60, 1890, [
     '• Every call to the server goes through StashApi, Downloader',
     '   or the WebView. Never add a fourth way.',
-    '• Hybrid app stays as workshop & fallback; finished screens go native.',
+    '• One app becoming fully native; WebView stays until native screens replace it.',
     '• Split any code file once it passes 100 KB.',
     '• No network on the main thread: use Thread { } / executors / workers.',
     '• The server contract is API.md. Change it there first.',
@@ -448,7 +448,7 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
   var f2 = box(813, 2155, 742, 215, { fut: true, r: 14 });
   tx(833, 2190, 'Not built yet / open upgrades', 'futt', f2);
   [
-    ['Native rewrite of finished screens', 'browsing, viewer, upload & chats (hybrid stays)'],
+    ['Native rewrite of Stash & Chats', 'browsing, viewer, upload & chats (retire WebView)'],
     ['Visual download banner & bug fixes', 'restore Banner UI, /chats stashBack, Setup chat reset'],
     ['Resumable uploads & Share to Stash', 'byte-range API route + Android share sheet'],
     ['Waveforms, stats, insets & wa.db', 'audio waveforms, targetSdk 35 insets, contact names']

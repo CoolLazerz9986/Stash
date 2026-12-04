@@ -74,5 +74,5 @@ Ask first, but make reasonable assumptions. Try the new or better idea, and say 
 
 | Date | Verdict | Why |
 |------|---------|-----|
-| 2026-12-03 | The hybrid app stays permanently as the development and compatibility build. Finished features are rewritten natively. | Lets new features be built and checked quickly in web code as a workshop/fallback, while settled features (such as Folders and Stats) move to native Kotlin. |
+| 2026-12-04 | There is one app, and it is becoming fully native. The WebView stays only until native screens replace it. New ideas are tried on short-lived test branches, with web ideas tried on the website first. This replaces the 2026-12-03 hybrid app verdict. | A permanent second build means a second set of bugs to maintain. |
 | 2026-12-03 | Split a code file once it passes 100 KB. | Keeps web and Kotlin files small and maintainable as features grow (`index.html` is already right around 100 KB). |

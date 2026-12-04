@@ -3,7 +3,7 @@
 Native Android app for the Stash server in the folder above. Kotlin, Android 10+ (minSdk 29), no UI libraries.
 Only dependencies: `androidx.core`, `androidx.activity`, `androidx.work` (WorkManager).
 
-The hybrid app (native shell + WebView) stays permanently as the development and compatibility build; finished features are gradually rewritten as native screens (`GUIDELINES.md` §12).
+There is one app, and it is becoming fully native: the WebView stays only until native screens replace it, while new ideas are tried on short-lived test branches (`GUIDELINES.md` §12).
 
 ## What it does
 
