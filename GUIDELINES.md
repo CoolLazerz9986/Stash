@@ -12,8 +12,8 @@ A self-hosted server + website + Android app, built for a lightweight machine.
 
 **Stage:** v1. The fundamentals and the headline feature are implemented for v1; remaining bugs, polish, and anything beyond that are tracked in `TASKS.md` (or optional QoL).
 
-- **Fundamentals:** a working UI (website + server) that passes data to the backend, a password or API key to connect, and a view of what's stored.
-- **Headline feature:** back up chats and display them in a WhatsApp/Telegram-style UI.
+- **Fundamentals:** a working UI (website + server) that passes data to the backend, a password or API key to connect, and a view of what's stored (plus local folder browsing, stats, and Local offline mode in the Android app).
+- **Headline feature:** back up phone folders and WhatsApp chats, and display chats in a WhatsApp/Telegram-style UI.
 - **Future capabilities:** optional, treated as highlights.
 
 ## 2. Where does it run?
@@ -74,4 +74,5 @@ Ask first, but make reasonable assumptions. Try the new or better idea, and say 
 
 | Date | Verdict | Why |
 |------|---------|-----|
-|      |         |     |
+| 2026-12-03 | The hybrid app stays permanently as the development and compatibility build. Finished features are rewritten natively. | Lets new features be built and checked quickly in web code as a workshop/fallback, while settled features (such as Folders and Stats) move to native Kotlin. |
+| 2026-12-03 | Split a code file once it passes 100 KB. | Keeps web and Kotlin files small and maintainable as features grow (`index.html` is already right around 100 KB). |
