@@ -53,6 +53,9 @@ svg.i{width:1.15em;height:1.15em;fill:none;stroke:currentColor;stroke-width:2;st
 #busy.on{opacity:1}
 .loading{display:grid;place-items:center;padding:60px 20px;opacity:0;animation:show .3s .15s both}
 .loading i{width:26px;height:26px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}
+/* viewer: a spinner over the stage while the picture loads; it only appears after 150 ms, so a quick picture never shows it */
+.imgload{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;opacity:0;animation:show .3s .15s both}
+.imgload i{width:32px;height:32px;border-radius:50%;border:3px solid color-mix(in srgb,var(--ink) 14%,transparent);border-top-color:var(--accent);animation:spin .8s linear infinite}
 .fadein{animation:show .25s}
 
 /* ---- slide transitions between pages: the page wrapper moves (see the script) ---- */
@@ -191,13 +194,25 @@ dialog::backdrop{background:rgba(8,10,16,.6);backdrop-filter:blur(3px)}
 .dlg-body h3{margin:0}
 .dlg-body p{margin:0;color:var(--muted)}
 .dlg-body .end{display:flex;flex-direction:row-reverse;gap:8px;justify-content:flex-start;margin-top:4px}
+/* file details (the "Details" dialog on a phone; the same rows are in the viewer's side panel on a computer) */
+.dlg-body dl{margin:0;display:grid;gap:10px}
+.dlg-body dt{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.dlg-body dd{margin:2px 0 0;word-break:break-all}
 #viewer{width:min(1180px,calc(100vw - 24px));height:min(780px,calc(100vh - 24px));overflow:hidden}
 #viewer[open]{display:flex;flex-direction:column}
 .vbar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
 .vbar .name{flex:1;font-size:16px}
 .vbody{flex:1;display:flex;min-height:0}
 .stage{flex:1;min-width:0;display:grid;place-items:center;background:color-mix(in srgb,var(--ink) 5%,var(--panel));overflow:auto;position:relative}
-.stage img,.stage video{max-width:100%;max-height:100%;display:block}
+.stage img,.stage video,.peek img{max-width:100%;max-height:100%;display:block}
+/* phone swipe: the file follows the finger, with the previous / next one right beside it */
+.swipe{flex:1;display:flex;min-width:0;min-height:0;position:relative;overflow:hidden}
+.peek{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;pointer-events:none;background:color-mix(in srgb,var(--ink) 5%,var(--panel))}
+.stage.swipeable{touch-action:pan-y pinch-zoom}
+/* phone image zoom: the gestures are handled by the script, so only the picture grows, not the page or buttons */
+.stage.zoomable{touch-action:none;overflow:hidden}
+.stage.zoomable img.zsmooth{transition:transform .2s ease-out,opacity .3s}
+.swipe.settle>*{transition:transform .2s cubic-bezier(.2,.8,.2,1)}
 .stage iframe{width:100%;height:100%;border:0;background:#fff}
 .stage pre{margin:0;padding:18px;width:100%;height:100%;overflow:auto;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;align-self:start}
 .stage .tbl{width:100%;height:100%;overflow:auto;align-self:start}
@@ -205,6 +220,14 @@ dialog::backdrop{background:rgba(8,10,16,.6);backdrop-filter:blur(3px)}
 .tbl th,.tbl td{border:1px solid var(--line);padding:5px 10px;text-align:left;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbl th{position:sticky;top:0;background:var(--panel)}
 .tbl td:first-child,.tbl th:first-child{color:var(--muted);background:var(--panel);position:sticky;left:0}
+/* our own audio player, in place of the browser's (whose seek dot and ⋮ menu differ from phone to phone) */
+.aplayer{width:min(420px,calc(100vw - 48px));margin:18px auto 0;display:grid;gap:10px;justify-items:center}
+.aplayer .seek{width:100%;height:28px;margin:0;accent-color:var(--accent);touch-action:none;cursor:pointer}
+.aplayer .times{width:100%;display:flex;justify-content:space-between;font-size:12.5px;font-variant-numeric:tabular-nums;margin-top:-8px}
+.aplayer .ctl{display:grid;grid-template-columns:64px 64px 64px;gap:18px;align-items:center;justify-items:center}
+.aplayer .playbtn{grid-column:2;width:64px;height:64px;padding:0;border-radius:999px;justify-content:center}
+.aplayer .playbtn svg{width:28px;height:28px}
+.aplayer .speed{grid-column:3;min-width:56px;justify-content:center}
 .noprev{text-align:center;color:var(--muted);padding:30px}
 .noprev .tile{width:84px;height:84px;margin:0 auto 14px}
 .noprev .tile svg{width:38px;height:38px}
@@ -289,6 +312,8 @@ dialog::backdrop{background:rgba(8,10,16,.6);backdrop-filter:blur(3px)}
   .toolbar{flex-wrap:nowrap;gap:8px;margin-bottom:10px}
   .chips{flex-wrap:nowrap;overflow-x:auto;min-width:0;padding:2px 0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .chips::-webkit-scrollbar{display:none}
+  /* the row fades out toward the side that has more chips instead of being cut off; --fl / --fr (px) are set by chipFade() and are 0 at the ends */
+  .chips{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 var(--fl,0px),#000 calc(100% - var(--fr,0px)),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 var(--fl,0px),#000 calc(100% - var(--fr,0px)),transparent 100%)}
   .chip{flex:none;min-height:38px;padding:6px 14px;font-size:14px}
   #sort,#srcSel,.seg{display:none}
   #viewBtn{flex:none}
@@ -315,6 +340,10 @@ dialog::backdrop{background:rgba(8,10,16,.6);backdrop-filter:blur(3px)}
   .row .sub.m{display:block}
   body:has(#bulk:not([hidden])) .row{grid-template-columns:28px minmax(0,1fr)}
   body:has(#bulk:not([hidden])) .row .pick{display:grid}
+  .row.k-audio:not(.head){grid-template-columns:minmax(0,1fr) auto}
+  .row.k-audio:not(.head) .acts{display:flex}
+  body:has(#bulk:not([hidden])) .row.k-audio:not(.head){grid-template-columns:28px minmax(0,1fr)}
+  body:has(#bulk:not([hidden])) .row.k-audio:not(.head) .acts{display:none}
 
   /* selecting: the actions sit at the bottom, where the thumb is */
   .bulk{position:fixed;left:0;right:0;bottom:0;z-index:45;margin:0;gap:6px;flex-wrap:nowrap;border-radius:16px 16px 0 0;
@@ -337,9 +366,11 @@ dialog::backdrop{background:rgba(8,10,16,.6);backdrop-filter:blur(3px)}
   .uploads.open .ujobs{display:block;max-height:45vh}
   #toasts{bottom:calc(84px + env(safe-area-inset-bottom))}
 
-  /* viewer: the whole screen; the buttons in a row underneath; tap the picture to hide them */
+  /* viewer: the whole screen; the buttons in a row underneath; tap the picture to hide them.
+     The top bar's Download icon gives way to a Details icon (Download stays in the row underneath). */
   #viewer{width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;margin:0;border-radius:0}
   .vbar{padding:6px 8px 6px 12px}
+  .vbar .vdl{display:none}
   .vbody{flex-direction:column}
   .stage{min-height:0}
   .info{display:flex;flex:none;width:auto;flex-direction:row;padding:8px 10px calc(8px + env(safe-area-inset-bottom));border-left:0;border-top:1px solid var(--line)}
@@ -383,6 +414,12 @@ dialog.closing::backdrop{animation:hide .17s forwards}
 /* the picture fades in once it has loaded (thumbnails too) */
 .stage img.pv,.thumb img{opacity:0;transition:opacity .3s}
 .stage img.pv.ld,.thumb img.ld{opacity:1}
+/* picture thumbnails: a neutral grey box with a soft moving shine while the picture loads (not the file type's colour, which
+   showed as pink for images), then the picture fades in slowly once it has loaded and a short pause has passed */
+.thumb:has(>img){background:color-mix(in srgb,var(--line) 70%,var(--panel))}
+.thumb:has(>img:not(.ld)){background:linear-gradient(100deg,color-mix(in srgb,var(--line) 70%,var(--panel)) 30%,color-mix(in srgb,var(--line) 25%,var(--panel)) 50%,color-mix(in srgb,var(--line) 70%,var(--panel)) 70%) 0 0/250% 100%;animation:shine 1.4s linear infinite}
+.thumb img{transition-duration:.5s}
+@keyframes shine{from{background-position:100% 0}to{background-position:-100% 0}}
 /* moving to the next / previous file: the old one slides out, the new one slides in from that side */
 .in-fwd>.pv,.in-fwd>.noprev{animation:inFromR .26s cubic-bezier(.2,.8,.2,1)}
 .in-back>.pv,.in-back>.noprev{animation:inFromL .26s cubic-bezier(.2,.8,.2,1)}
@@ -394,11 +431,18 @@ dialog.closing::backdrop{animation:hide .17s forwards}
 .job{animation:show .2s}
 .uploads:not([hidden]),.bulk:not([hidden]){animation:up .22s cubic-bezier(.2,.8,.2,1)}
 .toast.out{animation:toastOut .2s forwards}
+/* pull down at the top of the list to refresh */
+#ptr{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:65;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow);opacity:0;pointer-events:none;transform:translate(-50%,-48px)}
+#ptr svg{width:18px;height:18px}
+#ptr.spin svg{animation:ptrspin .8s linear infinite}
+@keyframes ptrspin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){
   .btn:active,.chip:active,.card:active,.drop:active,.navbtn:active{transform:none}.navbtn:active{transform:translateY(-50%)}.sp-logo{animation:none}.enter-back #page{animation:none}
   dialog[open],dialog[open]::backdrop,dialog.closing,dialog.closing::backdrop,.in-fwd>.pv,.in-fwd>.noprev,.in-back>.pv,.in-back>.noprev,.out-fwd>.pv,.out-fwd>.noprev,.out-back>.pv,.out-back>.noprev,
-  #menu:not([hidden]),#login:not([hidden]),.job,.uploads:not([hidden]),.bulk:not([hidden]),.toast.out{animation:none}
+  #menu:not([hidden]),#login:not([hidden]),.job,.uploads:not([hidden]),.bulk:not([hidden]),.toast.out,#ptr.spin svg{animation:none}
+  .imgload{animation:none;opacity:1}
   .stage img.pv,.thumb img{transition:none}
+  .thumb:has(>img:not(.ld)){animation:none}
 }
 </style>
 </head>
@@ -524,6 +568,7 @@ const ICONS = {
   code:'M16 18l6-6-6-6 M8 6l-6 6 6 6',
   other:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6',
   left:'M15 18l-6-6 6-6', right:'M9 18l6-6-6-6',
+  play:'M7 4l13 8-13 8z', pause:'M8 5v14 M16 5v14',
   logout:'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9',
   lock:'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M7 11V7a5 5 0 0 1 10 0v4',
   box:'M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7z M3.3 7L12 12l8.7-5 M12 22V12',
@@ -531,7 +576,8 @@ const ICONS = {
   plus:'M12 5v14 M5 12h14', more:'M12 5h.01 M12 12h.01 M12 19h.01',
   refresh:'M23 4v6h-6 M1 20v-6h6 M3.5 9a9 9 0 0 1 14.9-3.4L23 10 M1 14l4.6 4.4A9 9 0 0 0 20.5 15',
   sliders:'M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6',
-  chat:'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'
+  chat:'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  info:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 16v-4 M12 8h.01'
 };
 function ic(name){
   const s = document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -650,7 +696,8 @@ const PHONE = matchMedia('(max-width:640px), (max-height:480px) and (pointer:coa
 
 /* ---------- state ---------- */
 let files = [], stats = null, maxBytes = 0, authRequired = false, firstPaint = true;
-let view = store.get('view','grid'), filter = 'all', sortBy = store.get('sort','new'), query = '';
+/* filter = file type (kind), extF = one extension ('' = any). Both are chosen from the phone's view/sort menu or the chips. */
+let view = store.get('view','grid'), filter = 'all', extF = '', sortBy = store.get('sort','new'), query = '';
 /* WhatsApp filter: 'all' shows everything, 'wa' only files tagged "whatsapp" (chat media), 'other' hides them.
    It only has an effect (and its control only shows) while the vault holds at least one such file. */
 let srcMode = store.get('src','all'), hasWa = false;
@@ -677,7 +724,8 @@ async function refresh(hold){
     files = d.files; stats = d.stats;
     for (const id of [...selected]) if (!files.some(f => f.id === id)) selected.delete(id);
     render();
-  } catch (e) { if (e.message !== 'Login required') toast(e.message,'err'); }
+    return true;
+  } catch (e) { if (e.message !== 'Login required') toast(e.message,'err'); return false; }
 }
 let refreshTimer;
 const scheduleRefresh = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 350); };
@@ -689,9 +737,19 @@ function pool(){
   if (!hasWa || srcMode === 'all') return files;
   return files.filter(f => srcMode === 'wa' ? isWa(f) : !isWa(f));
 }
+/* [extension, count] pairs of the files that pass the WhatsApp and type filters, most common first */
+function extCounts(){
+  const m = new Map();
+  for (const f of pool()) {
+    if (filter !== 'all' && kindOf(f) !== filter) continue;
+    const e = extOf(f.name);
+    if (e) m.set(e, (m.get(e) || 0) + 1);
+  }
+  return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
 function visible(){
   const q = query.trim().toLowerCase();
-  let out = pool().filter(f => (filter==='all' || kindOf(f)===filter) && (!q || f.name.toLowerCase().includes(q) || f.mime.toLowerCase().includes(q)));
+  let out = pool().filter(f => (filter==='all' || kindOf(f)===filter) && (!extF || extOf(f.name)===extF) && (!q || f.name.toLowerCase().includes(q) || f.mime.toLowerCase().includes(q)));
   const by = {
     new:(a,b)=>b.created-a.created, old:(a,b)=>a.created-b.created,
     az:(a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}), za:(a,b)=>b.name.localeCompare(a.name,undefined,{numeric:true}),
@@ -732,9 +790,23 @@ function renderChips(){
   const shown = pool(), counts = {all: shown.length};
   for (const f of shown) { const k = kindOf(f); counts[k] = (counts[k]||0)+1; }
   if (filter !== 'all' && !counts[filter]) filter = 'all';
-  $('#chips').replaceChildren(...KINDS.filter(([k]) => k==='all' || counts[k]).map(([k,label]) =>
-    h('button',{class:'chip'+(filter===k?' on':''), onclick:()=>{ filter=k; render(); }}, label, h('small',{text:String(counts[k]||0)}))));
+  if (extF && !extCounts().some(([e]) => e === extF)) extF = ''; // that extension is gone (deleted, or another type is chosen)
+  /* an extension picked in the menu shows as a chip FIRST in the row (the row scrolls sideways on a phone, so the end could be off screen); tap it to clear */
+  $('#chips').replaceChildren(
+    ...(extF ? [h('button',{class:'chip on',title:'Clear extension filter','aria-label':'Clear the .'+extF+' filter',onclick:()=>{ extF=''; render(); }}, '.'+extF, ic('x'))] : []),
+    ...KINDS.filter(([k]) => k==='all' || counts[k]).map(([k,label]) =>
+      h('button',{class:'chip'+(filter===k?' on':''), onclick:()=>{ filter=k; render(); }}, label, h('small',{text:String(counts[k]||0)}))));
+  chipFade();
 }
+/* The chip row scrolls sideways on a phone: its edges fade out smoothly (28 px, growing as you scroll away from an end) where
+   there are more chips, and not at all at the start or end. The row ends where the file list below it ends, so the fade lines up with it. */
+function chipFade(){
+  const c = $('#chips'), max = c.scrollWidth - c.clientWidth, x = c.scrollLeft, F = 28;
+  c.style.setProperty('--fl', Math.min(F, Math.max(0, x)) + 'px');
+  c.style.setProperty('--fr', Math.min(F, Math.max(0, max - x)) + 'px');
+}
+$('#chips').addEventListener('scroll', chipFade, {passive:true});
+addEventListener('resize', chipFade);
 
 function renderBulk(){
   const b = $('#bulk');
@@ -782,13 +854,15 @@ function queueThumb(f, img){
   });
 }
 
+const REVEAL_MS = 180;   // pause between "picture has loaded" and "picture starts to fade in"
 function thumb(f, big){
   const k = kindOf(f);
   if (k==='image' && f.size < 8*1024*1024 && f.mime !== 'image/heic' && !f.mime.includes('tiff')) {
     /* A stored preview (about 320 px, 10-30 KB) when the server has one; otherwise the original, and once that has loaded
        the browser makes the preview itself and sends it to the server, so each picture is only ever loaded big once. */
     const small = !!f.thumb, img = h('img',{loading:'lazy',decoding:'async',alt:'',src: small ? '/api/files/'+f.id+'/thumb' : rawUrl(f)});
-    img.onload = () => { img.classList.add('ld'); if (!small && !f.thumb) queueThumb(f, img); }; // fades in once it has loaded
+    // once loaded it waits a moment (REVEAL_MS) and then fades in, so a picture that arrives at once does not just flash up
+    img.onload = () => { setTimeout(() => img.classList.add('ld'), REVEAL_MS); if (!small && !f.thumb) queueThumb(f, img); };
     img.onerror = () => { const c = img.closest('.card'); if (c) c.classList.add('ni'); img.replaceWith(ic(k)); };
     return img;
   }
@@ -819,9 +893,17 @@ function buildItem(f, i, list){
     h('div',{class:'c',text:fmtBytes(f.size)}),
     h('div',{class:'c type',text:(extOf(f.name)||'file').toUpperCase()}),
     h('div',{class:'c when',title:fmtFull(f.created),text:fmtWhen(f.created)}),
-    h('div',{class:'acts'},
-      h('button',{class:'btn ghost icon sm',title:'Download',onclick:e=>{ e.stopPropagation(); download(f); }}, ic('download')),
-      h('button',{class:'btn ghost icon sm',title:'Delete',onclick:e=>{ e.stopPropagation(); removeFiles([f]); }}, ic('trash'))));
+    h('div',{class:'acts'}, k === 'audio'
+      ? h('button',{class:'btn ghost icon sm',title:'More','aria-label':'More actions for '+f.name,onclick:e=>{ e.stopPropagation(); audioMenu(e.currentTarget, f); }}, ic('more'))
+      : [h('button',{class:'btn ghost icon sm',title:'Download',onclick:e=>{ e.stopPropagation(); download(f); }}, ic('download')),
+         h('button',{class:'btn ghost icon sm',title:'Delete',onclick:e=>{ e.stopPropagation(); removeFiles([f]); }}, ic('trash'))]));
+}
+function audioMenu(anchor, f){
+  openMenu(anchor, [
+    {label:'Download', icon:'download', run:() => download(f)},
+    {label:'Details', icon:'info', run:() => showInfo(f)},
+    {label:'Rename', icon:'edit', run:() => renameFile(f)},
+    {label:'Delete', icon:'trash', danger:true, run:() => removeFiles([f])}]);
 }
 
 function renderFiles(){
@@ -838,7 +920,7 @@ function renderFiles(){
       h('div',{text: files.length ? 'Try a different search or filter.' : (PHONE.matches ? 'Tap the + button to upload files.' : 'Drop some files above to get started.')})));
     return;
   }
-  const key = [view, filter, srcMode, sortBy, query].join('|');
+  const key = [view, filter, extF, srcMode, sortBy, query].join('|');
   if (key !== shownKey) { shownKey = key; shownN = CHUNK; } // a new view of the list starts from the top again
   if (!HAS_IO) shownN = list.length;                        // very old browser: build everything, no fade
   const fade = HAS_IO && !REDUCE;
@@ -943,6 +1025,203 @@ function stepViewer(d){
   vStep = setTimeout(() => { vStep = 0; renderViewer(d); }, 120); // quick presses in a row: only the last one is drawn
 }
 
+/* The file's details (size, type, source, upload time, SHA-256). Shown in the viewer's side panel on a computer
+   and in the "Details" dialog on a phone, where the side panel has no room. */
+function metaRows(f){
+  return [
+    h('div',{}, h('dt',{text:'Name'}), h('dd',{text:f.name})),
+    h('div',{}, h('dt',{text:'Size'}), h('dd',{text:fmtBytes(f.size)+' ('+f.size.toLocaleString()+' bytes)'})),
+    h('div',{}, h('dt',{text:'Type'}), h('dd',{text:f.mime})),
+    isWa(f) ? h('div',{}, h('dt',{text:'Source'}), h('dd',{text:'WhatsApp'})) : null,
+    h('div',{}, h('dt',{text:'Uploaded'}), h('dd',{text:fmtFull(f.created)})),
+    h('div',{}, h('dt',{text:'SHA-256 (tap to copy)'}), h('dd',{class:'mono',text:f.sha256,onclick:async()=>{ try { await navigator.clipboard.writeText(f.sha256); toast('Checksum copied'); } catch { toast('Copy not available','err'); } }}))
+  ];
+}
+function showInfo(f){
+  const d = $('#dlg');
+  d.replaceChildren(h('form',{method:'dialog',class:'dlg-body'},
+    h('h3',{text:'Details'}),
+    h('dl',{}, metaRows(f)),
+    h('div',{class:'end'}, h('button',{class:'btn primary',value:'ok',text:'Close'}))));
+  d.returnValue = '';
+  d.onclose = null;
+  d.showModal();
+}
+
+/* ---- nearby pictures are loaded ahead, so a swipe shows them at once ---- */
+const NEAR = 2;                      // files loaded ahead on EACH side of the open one
+const NEAR_MAX = 5 * 1024 * 1024;    // only pictures under 5 MB; videos and everything else load normally
+const vCache = new Map();            // file id -> <img>; the element itself is reused, so nothing is requested twice
+const canPreload = f => previewOf(f) === 'image' && f.size < NEAR_MAX;
+const nearFile = d => vList[(((vIdx + d) % vList.length) + vList.length) % vList.length];
+function pictureFor(f){
+  let im = vCache.get(f.id);
+  if (im) return im;
+  im = h('img',{class:'pv',alt:f.name,draggable:'false'});
+  im.addEventListener('load', () => im.classList.add('ld')); // fades in once it has loaded
+  im.addEventListener('error', () => { if (vCache.get(f.id) === im) vCache.delete(f.id); if (im.onfail) im.onfail(); });
+  im.src = rawUrl(f);
+  if (canPreload(f)) vCache.set(f.id, im);
+  return im;
+}
+/* Next one first, then the previous one, then further out. Everything outside the window is let go. */
+function preloadNear(){
+  const wanted = new Map([[vList[vIdx].id, vList[vIdx]]]);
+  if (PHONE.matches) for (let d = 1; d <= NEAR; d++) for (const side of [d, -d]) { const f = nearFile(side); wanted.set(f.id, f); }
+  for (const [id, im] of vCache) if (!wanted.has(id)) { vCache.delete(id); if (!im.complete) im.removeAttribute('src'); }
+  if (!PHONE.matches) return;
+  for (const f of wanted.values()) if (canPreload(f)) pictureFor(f);
+  // unpack only the two direct neighbours ahead of time: that costs memory, so not the whole window
+  for (const d of [1, -1]) { const im = vCache.get(nearFile(d).id); if (im && im.decode) im.decode().catch(() => {}); }
+}
+/* ---- zoom (phone): pinch, double-tap, and drag while zoomed ---- */
+const ZOOM_MAX = 5, ZOOM_TAP = 2.5;
+function addZoom(stage, im){
+  let z = 1, x = 0, y = 0, base = null;
+  im.style.transform = ''; im.classList.remove('zsmooth'); // a reused picture starts at normal size
+  // measured on the frame around the stage: it stays put while the stage itself is being swiped
+  const centre = () => { const r = stage.parentNode.getBoundingClientRect(); return {x:r.left + r.width/2, y:r.top + r.height/2}; };
+  const apply = () => {
+    const mx = Math.max(0, (im.offsetWidth*z - stage.clientWidth)/2), my = Math.max(0, (im.offsetHeight*z - stage.clientHeight)/2);
+    x = Math.min(mx, Math.max(-mx, x)); y = Math.min(my, Math.max(-my, y)); // never drag the picture away from the edges
+    im.style.transform = z > 1 ? 'translate('+x+'px,'+y+'px) scale('+z+')' : '';
+  };
+  const mid = t => t.length > 1 ? {x:(t[0].clientX+t[1].clientX)/2, y:(t[0].clientY+t[1].clientY)/2, d:Math.hypot(t[0].clientX-t[1].clientX, t[0].clientY-t[1].clientY)}
+                                : {x:t[0].clientX, y:t[0].clientY, d:0};
+  /* Start (again) from where the fingers are now: called whenever a finger lands or lifts. */
+  const anchor = e => {
+    base = null;
+    if (!PHONE.matches || !im.isConnected || !im.naturalWidth || !e.touches.length || (e.touches.length === 1 && z === 1)) return;
+    im.classList.remove('zsmooth');
+    base = {...mid(e.touches), z, tx:x, ty:y, c:centre()};
+  };
+  for (const ev of ['touchstart','touchend','touchcancel']) stage.addEventListener(ev, e => {
+    anchor(e);
+    if (!e.touches.length && z < 1.05 && z !== 1) { z = 1; x = y = 0; apply(); }
+  }, {passive:true});
+  stage.addEventListener('touchmove', e => {
+    if (!base) return;
+    const m = mid(e.touches);
+    z = base.d && m.d ? Math.min(ZOOM_MAX, Math.max(1, base.z * m.d / base.d)) : base.z;
+    // the spot of the picture that was under the fingers stays under them
+    x = m.x - base.c.x - (base.x - base.c.x - base.tx) * z / base.z;
+    y = m.y - base.c.y - (base.y - base.c.y - base.ty) * z / base.z;
+    apply();
+  }, {passive:true});
+  return {
+    get zoomed(){ return z > 1; },
+    toggle(px, py){
+      if (!REDUCE) im.classList.add('zsmooth');
+      if (z > 1) { z = 1; x = y = 0; }
+      else { const c = centre(); z = ZOOM_TAP; x = (px - c.x) * (1 - z); y = (py - c.y) * (1 - z); }
+      apply();
+    },
+    refit: apply
+  };
+}
+/* One tap hides / shows the buttons; two quick taps zoom. So a single tap waits a moment for a second one. */
+function addTaps(stage, zoom){
+  let timer = 0, last = null;
+  const token = vToken;
+  stage.addEventListener('click', e => {
+    if (!PHONE.matches || !e.target.closest('img')) return;
+    if (timer && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40) { clearTimeout(timer); timer = 0; zoom.toggle(e.clientX, e.clientY); return; }
+    clearTimeout(timer);
+    last = {x:e.clientX, y:e.clientY};
+    timer = setTimeout(() => { timer = 0; if (token === vToken) { $('#viewer').classList.toggle('bare'); zoom.refit(); } }, 280);
+  });
+}
+
+/* What is seen beside the open file while dragging: the loaded picture, or a plain card for anything not loaded ahead. */
+function peekOf(f){
+  const el = h('div',{class:'peek'});
+  const im = vCache.get(f.id);
+  if (im && im.complete && im.naturalWidth) { im.classList.add('ld'); im.classList.remove('zsmooth'); im.style.transform = ''; el.append(im); }
+  else el.append(h('div',{class:'noprev k-'+kindOf(f)}, h('div',{class:'tile'}, ic(kindOf(f))), h('div',{text:f.name})));
+  return el;
+}
+/* Drag to look at the neighbour, hold as long as you like; let go past a third of the width (or flick) to move there,
+   otherwise it springs back. */
+const VIDEO_BAR = 72; // px
+function addSwipe(wrap, stage, isZoomed){
+  let g = null, settling = false;
+  const place = dx => { stage.style.transform = dx ? 'translateX('+dx+'px)' : ''; if (g && g.peek) g.peek.style.transform = 'translateX('+(dx + g.side * g.width)+'px)'; };
+  const finish = go => {
+    const cur = g; if (!cur || cur.axis !== 'x') { g = null; return; }
+    const token = vToken;
+    settling = true;
+    if (!REDUCE) wrap.classList.add('settle');
+    void wrap.offsetWidth; // so the transition starts from where the finger let go
+    place(go ? -cur.side * cur.width : 0);
+    g = null;
+    if (cur.peek) cur.peek.style.transform = 'translateX('+(go ? 0 : cur.side * cur.width)+'px)';
+    setTimeout(() => {
+      settling = false;
+      if (token !== vToken) return; // closed, or another file was opened meanwhile
+      wrap.classList.remove('settle');
+      if (cur.peek) cur.peek.remove();
+      if (go) { vIdx = (vIdx + cur.side + vList.length) % vList.length; renderViewer(); }
+    }, REDUCE ? 0 : 210);
+  };
+  stage.addEventListener('touchstart', e => {
+    if (settling) return;
+    if (e.touches.length > 1) { finish(false); return; } // two fingers = pinch zoom, not a swipe
+    const zoomed = window.visualViewport && visualViewport.scale > 1.01;
+    if (!PHONE.matches || zoomed || isZoomed() || e.target.closest('.tbl,pre,iframe,.navbtn,.aplayer .seek')) return;
+    // a video can be swiped too, except along its bottom edge, where the player's own seek bar is
+    if (e.target.tagName === 'VIDEO' && e.touches[0].clientY > e.target.getBoundingClientRect().bottom - VIDEO_BAR) return;
+    const t = e.touches[0];
+    g = {x:t.clientX, y:t.clientY, axis:'', dx:0, side:0, peek:null, width:wrap.clientWidth, lastX:t.clientX, lastT:e.timeStamp, speed:0};
+  }, {passive:true});
+  stage.addEventListener('touchmove', e => {
+    if (!g || settling) return;
+    const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (!g.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dx) <= Math.abs(dy)) { g = null; return; }
+      g.axis = 'x';
+    }
+    if (e.timeStamp > g.lastT) g.speed = (t.clientX - g.lastX) / (e.timeStamp - g.lastT);
+    g.lastX = t.clientX; g.lastT = e.timeStamp; g.dx = dx;
+    const side = dx < 0 ? 1 : -1;
+    if (side !== g.side) { // first move, or dragged back past the middle to the other neighbour
+      if (g.peek) g.peek.remove();
+      g.side = side; g.peek = peekOf(nearFile(side)); wrap.append(g.peek);
+    }
+    place(dx);
+  }, {passive:true});
+  stage.addEventListener('touchend', e => {
+    if (!g) return;
+    const held = e.timeStamp - g.lastT > 100; // resting finger: the earlier speed no longer counts
+    const flick = !held && Math.abs(g.speed) > 0.4 && Math.sign(g.speed) === Math.sign(g.dx) && Math.abs(g.dx) > 30;
+    finish(flick || Math.abs(g.dx) > g.width / 3);
+  }, {passive:true});
+  stage.addEventListener('touchcancel', () => finish(false), {passive:true});
+}
+
+const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
+const clock = t => { if (!isFinite(t)) return '–:––'; t = Math.floor(t); const hrs = Math.floor(t/3600), m = Math.floor(t/60)%60, sec = String(t%60).padStart(2,'0'); return hrs ? hrs+':'+String(m).padStart(2,'0')+':'+sec : m+':'+sec; };
+function audioPlayer(f, onError){
+  const a = h('audio',{preload:'metadata',src:rawUrl(f)});
+  const seek = h('input',{type:'range',class:'seek',min:'0',max:'1000',value:'0','aria-label':'Position'});
+  const now = h('span',{text:'0:00'}), total = h('span',{text:'–:––'});
+  const play = h('button',{type:'button',class:'btn primary playbtn','aria-label':'Play'}, ic('play'));
+  const speed = h('button',{type:'button',class:'btn sm speed',title:'Playback speed',text:'1×'});
+  let seeking = false, rate = 0;
+  const known = () => isFinite(a.duration) && a.duration > 0;
+  const icon = () => { play.replaceChildren(ic(a.paused ? 'play' : 'pause')); play.setAttribute('aria-label', a.paused ? 'Play' : 'Pause'); };
+  const tick = () => { now.textContent = clock(a.currentTime); if (!seeking && known()) seek.value = String(Math.round(a.currentTime / a.duration * 1000)); };
+  play.onclick = () => { if (a.paused) a.play().catch(() => {}); else a.pause(); };
+  speed.onclick = () => { rate = (rate + 1) % SPEEDS.length; a.playbackRate = SPEEDS[rate]; speed.textContent = SPEEDS[rate]+'×'; };
+  seek.oninput = () => { seeking = true; if (known()) now.textContent = clock(seek.value / 1000 * a.duration); };
+  seek.onchange = () => { seeking = false; if (known()) a.currentTime = seek.value / 1000 * a.duration; };
+  a.onplay = a.onpause = a.onended = icon;
+  a.ontimeupdate = tick;
+  a.onloadedmetadata = a.ondurationchange = () => { total.textContent = clock(a.duration); seek.disabled = !known(); tick(); };
+  a.onerror = onError;
+  return h('div',{class:'aplayer'}, a, seek, h('div',{class:'times'}, now, total), h('div',{class:'ctl'}, play, speed));
+}
+
 async function renderViewer(dir){
   const f = vList[vIdx], k = kindOf(f), kind = previewOf(f), token = ++vToken;
   const v = $('#viewer');
@@ -950,27 +1229,34 @@ async function renderViewer(dir){
   if (vList.length > 1) stage.append(
     h('button',{class:'navbtn l',title:'Previous (←)',onclick:()=>stepViewer(-1)}, ic('left')),
     h('button',{class:'navbtn r',title:'Next (→)',onclick:()=>stepViewer(1)}, ic('right')));
-  if (vList.length > 1) { // phone: swipe sideways to the next / previous file (not over things that scroll or play)
-    let sx = null, sy = 0, st = 0;
-    stage.addEventListener('touchstart', e => { if (e.touches.length === 1) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now(); } else sx = null; }, {passive:true});
-    stage.addEventListener('touchend', e => {
-      if (sx == null || !PHONE.matches || e.target.closest('.tbl,pre,video,audio,iframe,.navbtn')) { sx = null; return; }
-      const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy; sx = null;
-      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - st < 600) stepViewer(dx < 0 ? 1 : -1);
-    }, {passive:true});
+  const wrap = h('div',{class:'swipe'}, stage);
+  let zoom = null;
+  if (vList.length > 1) { // phone: drag sideways to the next / previous file (not over things that scroll or play)
+    stage.classList.add('swipeable');
+    addSwipe(wrap, stage, () => !!zoom && zoom.zoomed);
   }
-  stage.addEventListener('click', e => { if (PHONE.matches && e.target.closest('img')) $('#viewer').classList.toggle('bare'); }); // tap the picture: hide / show the buttons
   const fallback = msg => { stage.querySelectorAll('.pv').forEach(e => e.remove()); stage.append(h('div',{class:'noprev pv'}, h('div',{class:'tile'}, ic(k)), h('div',{text:msg}))); };
 
   if (kind === 'image') {
-    const im = h('img',{class:'pv',alt:f.name,src:rawUrl(f)});
-    im.onload = () => im.classList.add('ld'); // fades in once it has loaded
-    im.onerror = () => fallback("Your browser can't display this image type.");
+    const im = pictureFor(f);
+    im.alt = f.name;
+    im.onfail = () => { if (token === vToken) fallback("Your browser can't display this image type."); };
     if (im.complete && im.naturalWidth) im.classList.add('ld');
+    else {
+      const spin = h('div',{class:'imgload'}, h('i'));   // goes away when the picture has loaded (or failed)
+      stage.append(spin);
+      for (const ev of ['load','error']) im.addEventListener(ev, () => spin.remove(), {once:true});
+    }
     stage.append(im);
+    stage.classList.add('zoomable');
+    zoom = addZoom(stage, im);
+    addTaps(stage, zoom);
+    // neighbours start after the open picture has arrived, so they don't slow it down
+    if (!im.complete) for (const ev of ['load','error']) im.addEventListener(ev, () => { if (token === vToken) preloadNear(); }, {once:true});
   }
   else if (kind === 'video') { const vd = h('video',{class:'pv fadein',controls:true,preload:'metadata',src:rawUrl(f)}); vd.onerror = () => fallback("Your browser can't play this video format. Download it instead."); stage.append(vd); }
-  else if (kind === 'audio') { const a = h('audio',{class:'pv',controls:true,preload:'metadata',src:rawUrl(f),style:'width:min(520px,90%)'}); a.onerror = () => fallback("Your browser can't play this audio format."); stage.append(h('div',{class:'noprev'}, h('div',{class:'tile'}, ic(k)), a)); }
+  else if (kind === 'audio') stage.append(h('div',{class:'noprev pv'}, h('div',{class:'tile'}, ic(k)),
+    audioPlayer(f, () => { if (token === vToken) fallback("Your browser can't play this audio format."); })));
   else if (kind === 'pdf') stage.append(h('iframe',{class:'pv fadein',src:rawUrl(f),title:f.name}));
   else if (kind === 'text' || kind === 'table') {
     stage.append(h('div',{class:'loading pv'}, h('i')));
@@ -978,12 +1264,7 @@ async function renderViewer(dir){
   } else fallback('No preview for this file type — you can still download it.');
 
   const info = h('aside',{class:'info'},
-    h('dl',{},
-      h('div',{}, h('dt',{text:'Size'}), h('dd',{text:fmtBytes(f.size)+' ('+f.size.toLocaleString()+' bytes)'})),
-      h('div',{}, h('dt',{text:'Type'}), h('dd',{text:f.mime})),
-      isWa(f) ? h('div',{}, h('dt',{text:'Source'}), h('dd',{text:'WhatsApp'})) : null,
-      h('div',{}, h('dt',{text:'Uploaded'}), h('dd',{text:fmtFull(f.created)})),
-      h('div',{}, h('dt',{text:'SHA-256 (click to copy)'}), h('dd',{class:'mono',text:f.sha256,onclick:async e=>{ try { await navigator.clipboard.writeText(f.sha256); toast('Checksum copied'); } catch { toast('Copy not available','err'); } }}))),
+    h('dl',{}, metaRows(f).slice(1)), // the side panel already sits next to the name in the top bar
     h('div',{class:'btns'},
       h('button',{class:'btn primary',onclick:()=>download(f)}, ic('download'), 'Download'),
       h('button',{class:'btn',onclick:async()=>{ const nf = await renameFile(f); if (nf) { const i = vList.findIndex(x=>x.id===f.id); if (i>=0) vList[i] = nf; renderViewer(); } }}, ic('edit'), 'Rename'),
@@ -993,9 +1274,12 @@ async function renderViewer(dir){
     h('div',{class:'vbar'}, h('div',{class:'tile k-'+k,style:'width:32px;height:32px'}, ic(k)),
       h('div',{class:'name',title:f.name,text:f.name}),
       h('span',{class:'sub',text:(vIdx+1)+' / '+vList.length}),
-      h('button',{class:'btn ghost icon sm',title:'Download',onclick:()=>download(f)}, ic('download')),
+      /* phone: Details (the side panel is hidden there). Download keeps its button in the row underneath. */
+      h('button',{class:'btn ghost icon sm ph',title:'Details','aria-label':'Details',onclick:()=>showInfo(f)}, ic('info')),
+      h('button',{class:'btn ghost icon sm vdl',title:'Download',onclick:()=>download(f)}, ic('download')),
       h('button',{class:'btn ghost icon sm',title:'Close (Esc)',onclick:()=>v.close()}, ic('x'))),
-    h('div',{class:'vbody'}, stage, info));
+    h('div',{class:'vbody'}, wrap, info));
+  if (!(kind === 'image' && !stage.querySelector('img.ld'))) preloadNear();
 }
 
 async function loadText(f, kind, stage, token, fallback){
@@ -1040,8 +1324,23 @@ function tableOf(rows){
     h('thead',{}, h('tr',{}, h('th',{text:'#'}), pad(rows[0]).map(c => h('th',{text:c,title:c})))),
     h('tbody',{}, rows.slice(1).map((r,i) => h('tr',{}, h('td',{text:String(i+1)}), pad(r).map(c => h('td',{text:c,title:c}))))));
 }
+/* Android app: the app swipes between its three sections. While the viewer or a dialog is open, or a finger is on the
+   filter chips (when they scroll sideways), the page owns the sideways swipe, so tell the app to keep its own swipe off. */
+if (window.StashApp && StashApp.lockPager) {
+  let chipsDown = false, locked = null;
+  const syncLock = () => {
+    const l = chipsDown || $('#viewer').open || $('#dlg').open;
+    if (l !== locked) { locked = l; try { StashApp.lockPager(l); } catch (e) {} }
+  };
+  const mo = new MutationObserver(syncLock);   // watches the dialogs' "open" flag, however they were opened or closed
+  for (const id of ['#viewer', '#dlg']) mo.observe($(id), {attributes:true, attributeFilter:['open']});
+  const chipBar = $('#chips');
+  chipBar.addEventListener('touchstart', () => { chipsDown = chipBar.scrollWidth > chipBar.clientWidth + 1; syncLock(); }, {passive:true});
+  for (const ev of ['touchend', 'touchcancel']) chipBar.addEventListener(ev, () => { chipsDown = false; syncLock(); }, {passive:true});
+  syncLock();
+}
 $('#viewer').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
-$('#viewer').addEventListener('close', () => { vToken++; clearTimeout(vStep); vStep = 0; $('#viewer').classList.remove('bare'); $('#viewer').replaceChildren(); });
+$('#viewer').addEventListener('close', () => { vToken++; clearTimeout(vStep); vStep = 0; for (const im of vCache.values()) if (!im.complete) im.removeAttribute('src'); vCache.clear(); $('#viewer').classList.remove('bare'); $('#viewer').replaceChildren(); });
 
 /* ---------- uploads ---------- */
 const jobs = []; let jobSeq = 0, running = 0;
@@ -1197,27 +1496,85 @@ function openMenu(anchor, items){
   const m = $('#menu');
   m.replaceChildren(...items.map(it => it.head ? h('div',{class:'hd',text:it.head}) :
     h('button',{type:'button',role:'menuitem',class:it.on?'on':'',style:it.danger?'color:var(--danger)':null,onclick:()=>{ closeMenu(); it.run(); }},
-      it.icon ? ic(it.icon) : null, it.label, it.on ? h('span',{class:'chk'}, ic('check')) : null)));
+      it.icon ? ic(it.icon) : null, it.label, it.on ? h('span',{class:'chk'}, ic('check')) : null,
+      it.more ? h('span',{class:'chk',style:'display:flex;gap:4px;align-items:center;color:var(--muted);font-size:13px'}, it.hint || '', ic('right')) : null)));
   m.hidden = false; $('#menuShade').hidden = false;
   const r = anchor.getBoundingClientRect();
   m.style.top = Math.max(8, Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8)) + 'px';
   m.style.right = Math.max(8, innerWidth - r.right) + 'px';
 }
 $('#menuShade').onclick = closeMenu;
-$('#viewBtn').onclick = e => openMenu(e.currentTarget, [
-  {head:'View'},
-  {label:'Grid', icon:'grid', on:view==='grid', run:() => setView('grid')},
-  {label:'List', icon:'list', on:view==='list', run:() => setView('list')},
-  {head:'Sort'},
-  ...SORTS.map(([k,l]) => ({label:l, on:sortBy===k, run:() => { sortBy = k; store.set('sort', k); $('#sort').value = k; renderFiles(); }})),
-  ...(hasWa ? [{head:'Show'}, ...SOURCES.map(([k,l]) => ({label:l, on:srcMode===k, run:() => setSrc(k)}))] : [])]);
+/* The view menu stays short: Grid / List, then one row each for Sort, Type, Extension and Show that open their own list
+   (with a Back row on top). Each row shows the current choice on the right. Type and Extension are the same filters as the
+   chips, counted over the files that pass the WhatsApp filter; tapping the ticked extension clears it. */
+function viewMenu(anchor){
+  const back = {label:'Back', icon:'left', run:() => viewMenu(anchor)};
+  const sub = (label, hint, items) => ({label, hint, more:true, run:() => openMenu(anchor, [back, ...items()])});
+  const name = (list, key) => (list.find(([k]) => k === key) || [0, ''])[1];
+  openMenu(anchor, [
+    {label:'Grid', icon:'grid', on:view==='grid', run:() => setView('grid')},
+    {label:'List', icon:'list', on:view==='list', run:() => setView('list')},
+    sub('Sort', name(SORTS, sortBy), () => SORTS.map(([k,l]) => ({label:l, on:sortBy===k, run:() => { sortBy = k; store.set('sort', k); $('#sort').value = k; renderFiles(); }}))),
+    sub('Type', name(KINDS, filter), () => {
+      const counts = {all: pool().length};
+      for (const f of pool()) { const k = kindOf(f); counts[k] = (counts[k] || 0) + 1; }
+      return KINDS.filter(([k]) => k === 'all' || counts[k]).map(([k,l]) => ({label:l+' ('+counts[k]+')', on:filter===k, run:() => { filter = k; render(); }}));
+    }),
+    ...(extCounts().length ? [sub('Extension', extF ? '.'+extF : 'Any', () => [
+      {label:'Any extension', on:!extF, run:() => { extF = ''; render(); }},
+      ...extCounts().slice(0, 20).map(([e,n]) => ({label:'.'+e+' ('+n+')', on:extF===e, run:() => { extF = extF === e ? '' : e; render(); }}))])] : []),
+    ...(hasWa ? [sub('Show', name(SOURCES, srcMode), () => SOURCES.map(([k,l]) => ({label:l, on:srcMode===k, run:() => setSrc(k)})))] : [])]);
+}
+$('#viewBtn').onclick = e => viewMenu(e.currentTarget);
 $('#moreBtn').onclick = e => {
   const dark = document.documentElement.dataset.theme === 'dark', items = [];
   if (window.StashApp) items.push({label:'Phone backup & settings', icon:'sliders', run:() => StashApp.openSettings()});
   items.push({label: dark ? 'Light mode' : 'Dark mode', icon: dark ? 'sun' : 'moon', run:() => $('#theme').click()});
   if (!$('#logout').hidden) items.push({label:'Log out', icon:'logout', run:() => $('#logout').click()});
+  items.unshift({label:'Refresh', icon:'refresh', run: async () => { if (await refresh()) toast('Refreshed'); }});
   openMenu(e.currentTarget, items);
 };
+
+/* pull down at the top of the page to refresh (touch screens). Ignored while a dialog or menu is open, over the filter chips
+   and upload list, and for sideways drags (those belong to the app's section swipe). */
+(() => {
+  const ind = h('div',{id:'ptr'}, ic('refresh')), icon = ind.firstChild; document.body.append(ind);
+  const HOLD = 48, MAX = 110;
+  let mode = 0, x0 = 0, y0 = 0, pull = 0, working = false;   // mode: 0 idle, 1 finger down at the top, 2 pulling
+  const top = () => (document.scrollingElement || document.documentElement).scrollTop <= 0;
+  const zoomed = () => window.visualViewport && visualViewport.scale > 1.01;
+  const blocked = () => zoomed() || $('#viewer').open || $('#dlg').open || !$('#menu').hidden || !$('#login').hidden;
+  const place = p => { ind.style.transform = 'translate(-50%,' + (p - 48) + 'px)'; icon.style.transform = p ? 'rotate(' + Math.round(p * 4) + 'deg)' : ''; ind.style.opacity = String(Math.min(1, p / 36)); };
+  const settle = () => { ind.style.transition = 'transform .2s ease, opacity .2s ease'; ind.classList.remove('spin'); place(0); };
+  addEventListener('touchstart', e => {
+    mode = 0;
+    if (e.touches.length !== 1 || working || blocked() || !top() || e.target.closest('#chips,#uploads,#menu,dialog,.aplayer .seek')) return;
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; mode = 1;
+  }, {passive:true});
+  addEventListener('touchmove', e => {
+    if (!mode) return;
+    if (e.touches.length !== 1) { if (mode === 2) settle(); mode = 0; return; }
+    const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+    if (mode === 1) {
+      if (!top() || dy < -8 || Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { mode = 0; return; }
+      if (dy < 12) return;
+      mode = 2; ind.style.transition = 'none';
+    }
+    pull = Math.min(MAX, Math.max(0, (dy - 12) * 0.5));
+    place(pull);
+    if (e.cancelable) e.preventDefault();
+  }, {passive:false});
+  const end = async () => {
+    const was = mode; mode = 0;
+    if (was !== 2) return;
+    if (pull < HOLD) { settle(); return; }
+    working = true; ind.style.transition = 'transform .15s ease'; place(HOLD); icon.style.transform = ''; ind.classList.add('spin');
+    try { await Promise.all([refresh(), new Promise(r => setTimeout(r, 600))]); }
+    finally { working = false; settle(); }
+  };
+  addEventListener('touchend', end, {passive:true});
+  addEventListener('touchcancel', end, {passive:true});
+})();
 $('#searchBtn').onclick = () => { hdr.classList.add('searching'); $('#q').focus(); };
 $('#searchX').onclick = () => { $('#q').value = ''; query = ''; hdr.classList.remove('searching'); renderBulk(); renderFiles(); };
 $('#fab').onclick = () => $('#picker').click();

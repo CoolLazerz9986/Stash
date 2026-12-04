@@ -4,6 +4,7 @@ package app.stash.android
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.lifecycle.LifecycleOwner
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.Data
@@ -12,7 +13,9 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 /** Turns the backup settings into WorkManager jobs. Call [apply] / [applyChat] again whenever a setting changes. */
@@ -50,7 +53,7 @@ object BackupScheduler {
         val p = Prefs(ctx)
         val waiting = waitingForWifi(ctx)
         fun idle(s: String) = s.isEmpty() || s == WIFI_WAIT || s == "Starting…" || s == "Waiting for the next run"
-        if (photos && p.backupEnabled) {
+        if (photos && (p.backupEnabled || force || p.status == WIFI_WAIT)) {
             if (waiting && (force || idle(p.status))) p.status = WIFI_WAIT
             else if (!waiting && p.status == WIFI_WAIT) p.status = ""
         }
@@ -60,16 +63,15 @@ object BackupScheduler {
         }
     }
 
-    /** (Re)schedules the hourly job, or cancels everything when backup is switched off. */
+    /** (Re)schedules the periodic job, or cancels everything when the schedule is Off. */
     fun apply(ctx: Context) {
         val p = Prefs(ctx)
         val wm = WorkManager.getInstance(ctx)
         if (!p.backupEnabled) {
-            wm.cancelUniqueWork(PERIODIC)
-            wm.cancelUniqueWork(NOW)
+            wm.cancelUniqueWork(PERIODIC) // a run started with "Back up now" is left alone
             return
         }
-        val request = PeriodicWorkRequestBuilder<BackupWorker>(1, TimeUnit.HOURS)
+        val request = PeriodicWorkRequestBuilder<BackupWorker>(p.backupHours.toLong(), TimeUnit.HOURS)
             .setConstraints(constraints(p, p.chargingOnly))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
             .build()
@@ -77,13 +79,67 @@ object BackupScheduler {
         noteWifiWait(ctx)
     }
 
-    /** "Back up now": runs as soon as the network rule is met (ignores the charging rule, you asked for it). */
-    fun runNow(ctx: Context) {
+    /** True while a phone backup is running, queued by "Back up now", or waiting to retry. */
+    fun isBusy(now: List<WorkInfo>, periodic: List<WorkInfo>): Boolean =
+        now.any { !it.state.isFinished } ||
+            periodic.any { it.state == WorkInfo.State.RUNNING || (it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount > 0) }
+
+    fun watchRuns(ctx: Context, owner: LifecycleOwner, onChange: (Boolean) -> Unit) =
+        watch(ctx, owner, NOW, PERIODIC, onChange)
+
+    private fun watch(ctx: Context, owner: LifecycleOwner, nowName: String, periodicName: String, onChange: (Boolean) -> Unit) {
+        val wm = WorkManager.getInstance(ctx)
+        var now: List<WorkInfo> = emptyList()
+        var periodic: List<WorkInfo> = emptyList()
+        wm.getWorkInfosForUniqueWorkLiveData(nowName).observe(owner) { now = it; onChange(isBusy(now, periodic)) }
+        wm.getWorkInfosForUniqueWorkLiveData(periodicName).observe(owner) { periodic = it; onChange(isBusy(now, periodic)) }
+    }
+
+    /** Same as [watchRuns], for the chat backup. */
+    fun watchChatRuns(ctx: Context, owner: LifecycleOwner, onChange: (Boolean) -> Unit) =
+        watch(ctx, owner, CHAT_NOW, CHAT_PERIODIC, onChange)
+
+    /** Stops the phone backup that is running or queued. A schedule, if one is on, is queued again. */
+    fun cancelRun(ctx: Context) {
+        val wm = WorkManager.getInstance(ctx)
+        wm.cancelUniqueWork(NOW)
+        wm.cancelUniqueWork(PERIODIC)
+        PickedFiles.clear(ctx) // a cancelled selection is not sent later
+        apply(ctx)
+    }
+
+    private fun nextMidnight(): Long = Calendar.getInstance().apply {
+        add(Calendar.DAY_OF_YEAR, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    /** The Cancel button: with a schedule on, nothing scheduled runs again today. */
+    fun cancelByUser(ctx: Context) {
+        val p = Prefs(ctx)
+        p.pausedUntil = if (p.backupEnabled) nextMidnight() else 0L // before cancelRun, so the re-queued job sees it
+        cancelRun(ctx)
+    }
+
+    /** "Back up now" (also after a schedule is switched on or a folder is added): runs as soon as the network rule is met (ignores the charging rule, you asked for it). */
+    fun runNow(ctx: Context) = enqueueNow(ctx, picked = false)
+
+    /** Uploads only the files saved with [PickedFiles.save]. Same network rule and Cancel button as [runNow]. */
+    fun runPicked(ctx: Context) = enqueueNow(ctx, picked = true)
+
+    private fun enqueueNow(ctx: Context, picked: Boolean) {
         val p = Prefs(ctx)
         val request = OneTimeWorkRequestBuilder<BackupWorker>()
             .setConstraints(constraints(p, false))
+            .setInputData(
+                Data.Builder().putBoolean(BackupWorker.MANUAL, true).putBoolean(BackupWorker.PICKED, picked).build()
+            )
             .build()
-        WorkManager.getInstance(ctx).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            NOW, if (picked) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, request,
+        )
         noteWifiWait(ctx, chats = false, force = true)
     }
 

@@ -1,14 +1,9 @@
+// Path: android/app/src/main/java/app/stash/android/BackupWorker.kt
 package app.stash.android
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
-import android.provider.MediaStore
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -32,25 +27,37 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Files bigger than the server's upload limit are counted ("too big") but never recorded in [BackupDb], so they are
  * picked up automatically once the limit is raised. They are detected from the MediaStore size before hashing,
  * so an hourly run does not re-read them.
+ *
+ * Notifications (progress with a real percentage, problems) are built by [Notify].
  */
 class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     private val prefs = Prefs(applicationContext)
     private val db = BackupDb(applicationContext)
     private var lastTick = 0L
+    private var foreground = false // setForeground worked, so the notification may be refreshed
+    private val picked = params.inputData.getBoolean(PICKED, false) // only the files the user selected
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        // the hourly job and "Back up now" must never run side by side (they would upload the same file twice)
-        if (!RUNNING.compareAndSet(false, true)) return@withContext Result.success()
+        // the periodic job and a one-off run must never overlap (they would upload the same file twice)
+        // a selection must not be dropped just because another run is busy: it tries again shortly
+        if (!RUNNING.compareAndSet(false, true)) return@withContext if (picked) Result.retry() else Result.success()
         try {
-            backup()
+            val result = backup()
+            if (picked && result != Result.retry()) PickedFiles.clear(applicationContext) // finished, or gave up
+            result
         } finally {
             RUNNING.set(false)
         }
     }
 
     private suspend fun backup(): Result {
-        if (!prefs.backupEnabled || prefs.serverUrl.isEmpty()) return Result.success()
-        if (!Perms.hasMedia(applicationContext)) return stop("Photo access was not granted", alert = true)
+        if (prefs.serverUrl.isEmpty()) return Result.success()
+        // a scheduled run needs the schedule on and not cancelled for today; "Back up now" needs neither
+        if (!inputData.getBoolean(MANUAL, false) &&
+            (!prefs.backupEnabled || System.currentTimeMillis() < prefs.pausedUntil)
+        ) return Result.success()
+        if (picked && prefs.pickedFiles.isEmpty()) return Result.success()
+        if (!picked && prefs.fileTrees.isEmpty()) return stop("Choose at least one folder to back up")
 
         val base = prefs.serverUrl
         val session = try {
@@ -61,12 +68,22 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
         if (session.api < 2) return stop("The server needs the updated server.py")
         if (session.authRequired && prefs.apiKey.isEmpty()) {
-            return stop("Not connected: switch backup off and on again while logged in", alert = true)
+            return stop("Not connected: start a backup again while logged in", alert = true)
         }
         val limit = session.maxBytes
 
-        prefs.status = "Looking for new photos and videos…"
-        val todo = MediaSource.list(applicationContext, prefs).filter { !db.isDone(it.uri.toString(), it.size, it.modified) }
+        prefs.status = if (picked) "Preparing the selected files…" else "Looking for new files…"
+        val todo = try {
+            // selected files skip the folder filters and are always checked with the server again
+            if (picked) PickedFiles.load(applicationContext)
+            else FileSource.list(applicationContext, prefs) { isStopped }.filter { !db.isDone(it.uri.toString(), it.size, it.modified) }
+        } catch (e: UploadCancelled) {
+            return Result.retry()
+        } catch (e: SecurityException) {
+            return stop("Access to a folder was lost. Remove it and add it again.", alert = true)
+        } catch (e: Exception) {
+            return stop("Can't read a backup folder: ${e.message}")
+        }
         if (todo.isEmpty()) return finish(0, 0, 0, 0, 0, limit, "")
 
         var uploaded = 0
@@ -79,14 +96,14 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             if (isStopped) return Result.retry()
             // over the server limit: count it, do not hash it, do not record it (retried after the limit is raised)
             if (limit > 0 && item.size > limit) { tooBig++; continue }
-            progress("Backing up ${i + 1} of ${todo.size}: ${item.name}", i, todo.size)
+            progress("Backing up ${i + 1} of ${todo.size}: ${item.name}", i * 100 / todo.size)
             val key = item.uri.toString()
             try {
                 val (sha, bytes) = hash(item.uri)
                 if (bytes == 0L) {
                     db.mark(key, item.size, item.modified, sha, "skipped"); skipped++; continue
                 }
-                if (limit in 1 until bytes) { // the file grew after MediaStore reported its size
+                if (limit in 1 until bytes) { // the file grew after the folder reported its size
                     tooBig++; continue
                 }
                 if (StashApi.exists(base, prefs.apiKey, sha)) {
@@ -106,7 +123,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 failed++; lastProblem = "${item.name}: ${e.message}"
             } catch (e: StashApi.ApiException) {
                 when (e.status) {
-                    401, 403 -> return stop("The server rejected the key: switch backup off and on again", alert = true)
+                    401, 403 -> return stop("The server rejected the key: tap Back up now while logged in", alert = true)
                     429 -> { prefs.status = "The server is rate limiting this phone. Will retry."; return Result.retry() }
                     507 -> return stop("The server's disk is full", alert = true)
                     413 -> tooBig++ // not recorded: tried again next run, in case the limit was raised meanwhile
@@ -133,17 +150,17 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (present > 0) parts.add("$present already on the server")
         if (skipped > 0) parts.add("$skipped skipped")
         if (tooBig > 0) parts.add("$tooBig too big for the server limit (${limit / 1048576} MB)")
-        if (failed > 0) parts.add("$failed failed (will retry next time)")
+        if (failed > 0) parts.add(if (picked) "$failed failed (select them again to retry)" else "$failed failed (will retry next time)")
         prefs.lastRun = System.currentTimeMillis()
-        prefs.status = (if (parts.isEmpty()) "Everything is backed up" else parts.joinToString(", ")) +
+        prefs.status = (if (parts.isEmpty()) "Everything is backed up" else (if (picked) "Selected files: " else "") + parts.joinToString(", ")) +
             (if (lastProblem.isNotEmpty()) ". Last problem: $lastProblem" else "")
-        applicationContext.getSystemService(NotificationManager::class.java).cancel(NOTIF_ALERT)
+        Notify.clear(applicationContext, NOTIF_ALERT)
         return Result.success()
     }
 
     private fun stop(message: String, alert: Boolean = false): Result {
         prefs.status = message
-        if (alert) alert(message)
+        if (alert) Notify.alert(applicationContext, NOTIF_ALERT, "Stash backup needs attention", message)
         return Result.failure()
     }
 
@@ -158,16 +175,12 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
     }
 
-    private fun open(uri: Uri): InputStream {
-        try {
-            // ask for the original bytes (with GPS data), otherwise Android hands us a redacted copy
-            val u = if (Perms.hasMediaLocation(applicationContext)) MediaStore.setRequireOriginal(uri) else uri
-            return applicationContext.contentResolver.openInputStream(u) ?: throw SourceException("could not open the file")
-        } catch (e: SourceException) {
-            throw e
-        } catch (e: Exception) {
-            throw SourceException(e.message ?: "could not open the file")
-        }
+    private fun open(uri: Uri): InputStream = try {
+        applicationContext.contentResolver.openInputStream(uri) ?: throw SourceException("could not open the file")
+    } catch (e: SourceException) {
+        throw e
+    } catch (e: Exception) {
+        throw SourceException(e.message ?: "could not open the file")
     }
 
     /** SHA-256 and exact byte count of what we will upload. */
@@ -193,10 +206,17 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
     // ---- status + notifications --------------------------------------------------------------------------
 
-    private suspend fun progress(text: String, done: Int, total: Int) {
+    private fun info(text: String, pct: Int) = ForegroundInfo(
+        NOTIF_PROGRESS, Notify.running(applicationContext, "Backing up to Stash", text, pct), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+    )
+
+    /** [pct] = overall progress of the run, 0..100. */
+    private suspend fun progress(text: String, pct: Int) {
+        if (isStopped) return // a cancelled run must not overwrite the "Cancelled" status
         prefs.status = text
         try {
-            setForeground(foregroundInfo(text, done, total))
+            setForeground(info(text, pct))
+            foreground = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -204,53 +224,24 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
     }
 
-    private fun tick(item: MediaItem, sent: Long, total: Long, index: Int, count: Int) {
+    private fun tick(item: BackupFile, sent: Long, total: Long, index: Int, count: Int) {
+        if (isStopped) return
         val now = System.currentTimeMillis()
         if (now - lastTick < 1000) return
         lastTick = now
         val pct = if (total > 0) (sent * 100 / total).toInt() else 0
-        prefs.status = "Uploading ${index + 1} of $count: ${item.name} ($pct%)"
-    }
-
-    private fun channel(id: String, name: String, importance: Int) {
-        applicationContext.getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel(id, name, importance))
-    }
-
-    private fun foregroundInfo(text: String, done: Int, total: Int): ForegroundInfo {
-        channel(CH_PROGRESS, "Backup progress", NotificationManager.IMPORTANCE_LOW)
-        val n = Notification.Builder(applicationContext, CH_PROGRESS)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Backing up to Stash")
-            .setContentText(text)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setProgress(total, done, total == 0)
-            .build()
-        return ForegroundInfo(NOTIF_PROGRESS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-    }
-
-    private fun alert(text: String) {
-        if (!Perms.canNotify(applicationContext)) return
-        channel(CH_ALERT, "Backup problems", NotificationManager.IMPORTANCE_DEFAULT)
-        val open = PendingIntent.getActivity(
-            applicationContext, 0, Intent(applicationContext, BackupActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val n = Notification.Builder(applicationContext, CH_ALERT)
-            .setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("Stash backup needs attention")
-            .setContentText(text)
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .build()
-        applicationContext.getSystemService(NotificationManager::class.java).notify(NOTIF_ALERT, n)
+        val text = "Uploading ${index + 1} of $count: ${item.name} ($pct%)"
+        prefs.status = text
+        if (foreground) {
+            val overall = ((index * 100L + pct) / count).toInt().coerceIn(0, 100)
+            Notify.update(applicationContext, NOTIF_PROGRESS, Notify.running(applicationContext, "Backing up to Stash", text, overall))
+        }
     }
 
     companion object {
+        const val MANUAL = "manual"
+        const val PICKED = "picked"
         private val RUNNING = AtomicBoolean(false)
-        private const val CH_PROGRESS = "backup_progress"
-        private const val CH_ALERT = "backup_alerts"
         private const val NOTIF_PROGRESS = 41
         private const val NOTIF_ALERT = 42
     }

@@ -74,15 +74,16 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
 <main>
   <header>
     <h1>Stash Android app architecture</h1>
-    <p class="lede">Server on top, the phone in the middle, what the phone stores at the bottom. Everything the app says to the server goes through one of three doors: the WebView, Downloader or StashApi. The server side has its own diagram: stash-architecture.html.</p>
+    <p class="lede">Server on top, the phone in the middle, what the phone stores at the bottom. Everything the app says to the server goes through one of three doors: the WebView, DownloadService/Downloader or StashApi. The server side has its own diagram: stash-architecture.html.</p>
     <div class="bar">
       <div class="chips" role="group" aria-label="Highlight a path through the app">
         <button class="chip" type="button" data-flow="all" aria-pressed="true">Everything</button>
-        <button class="chip" type="button" data-flow="setup" aria-pressed="false">First launch</button>
-        <button class="chip" type="button" data-flow="browse" aria-pressed="false">Browse the website</button>
-        <button class="chip" type="button" data-flow="download" aria-pressed="false">Download</button>
+        <button class="chip" type="button" data-flow="setup" aria-pressed="false">First launch &amp; Local</button>
+        <button class="chip" type="button" data-flow="browse" aria-pressed="false">Stash &amp; 3 tabs</button>
+        <button class="chip" type="button" data-flow="native" aria-pressed="false">Folders &amp; Stats</button>
+        <button class="chip" type="button" data-flow="download" aria-pressed="false">Downloads</button>
         <button class="chip" type="button" data-flow="enable" aria-pressed="false">Turn on backup</button>
-        <button class="chip" type="button" data-flow="backup" aria-pressed="false">Photo backup</button>
+        <button class="chip" type="button" data-flow="backup" aria-pressed="false">Folder backup</button>
         <button class="chip" type="button" data-flow="chat" aria-pressed="false">Chat backup</button>
       </div>
       <div class="legend"><span><i class="sw"></i>exists today</span><span><i class="sw d"></i>planned, not built</span></div>
@@ -91,9 +92,9 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
   </header>
 
   <div class="canvas" tabindex="0" role="region" aria-label="Android app architecture diagram. Scrolls sideways on small screens.">
-    <svg id="dia" viewBox="0 0 1600 2370" role="img" aria-labelledby="dia-t dia-d">
+    <svg id="dia" viewBox="0 0 1600 2410" role="img" aria-labelledby="dia-t dia-d">
       <title id="dia-t">Stash Android app architecture</title>
-      <desc id="dia-d">The Android app reaches the Stash server through three doors: the WebView showing the files and chats websites (plus layered chat WebViews), Downloader for files and zips, and StashApi for setup, photo backup, thumbnails, and WhatsApp chat plus chat-media backup. MainActivity hosts the layered WebViews. BackupActivity (with SwipeBackLayout) and BackupScheduler start BackupWorker (photos/videos) and ChatBackupWorker (crypt15 decryption via Crypt15, WaSource, MediaIndex, and Thumbs). Settings live in Prefs, finished media in BackupDb, media in MediaStore, and WhatsApp backups in SAF plus app cache.</desc>
+      <desc id="dia-d">The Android app reaches the Stash server through three doors: the WebView showing / and layered /chats WebViews, DownloadService + Downloader for files and zips, and StashApi for setup, stats, folder backup, thumbnails, and WhatsApp chat plus chat-media backup. MainActivity hosts SectionPager and BottomNavBar across FoldersView (native SAF browser), Stash WebView, and StatsView, plus Online and Local mode. BackupActivity (with SwipeBackLayout) and BackupScheduler start BackupWorker (FileSource, FileFilter, PickedFiles, Thumbs) and ChatBackupWorker (Crypt15, WaSource, MediaIndex, Thumbs). State lives in CookieManager, Prefs, BackupDb, SAF folder grants plus PickedFiles, and WhatsApp SAF plus app cache.</desc>
     </svg>
   </div>
 </main>
@@ -102,7 +103,7 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
 (function () {
   var NS = 'http://www.w3.org/2000/svg';
   var svg = document.getElementById('dia');
-  var seed = 20261118;
+  var seed = 20261203;
   function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
   function jit(a) { return (rnd() - 0.5) * 2 * a; }
   function n(v) { return v.toFixed(1); }
@@ -197,123 +198,141 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
 
   var s1 = box(70, 88, 430, 148, { fill: 'z-box', flows: 'browse chat' });
   tx(90, 118, 'The websites', 'h2', s1);
-  tx(90, 144, ['GET /   (index.html) &  GET /chats   (chats.html)', 'API calls made by the pages:', '/api/files/*   /thumb   and   /api/chats/*'], 'sm', s1, 22);
+  tx(90, 144, ['GET /   (index.html) &  GET /chats   (chats.html)', 'API calls made by the pages:', '/api/files/*   /thumb   and   /api/chats/* (/mark)'], 'sm', s1, 22);
 
   var s2 = box(530, 88, 420, 148, { fill: 'z-box', flows: 'download' });
   tx(550, 118, 'Downloads', 'h2', s2);
   tx(550, 144, ['GET /api/files/<id>/download', 'POST /api/zip   (a POST, not a link)', 'both need the login cookie'], 'sm', s2, 22);
 
-  var s3 = box(1010, 88, 515, 148, { fill: 'z-box', flows: 'setup browse enable backup chat' });
+  var s3 = box(1010, 88, 515, 148, { fill: 'z-box', flows: 'setup browse native enable backup chat' });
   tx(1030, 112, 'App API', 'h2', s3);
-  tx(1030, 136, ['GET /api/session   +   GET /api/app-key', 'GET /api/files/by-hash/<sha256>', 'POST /api/upload (+X-Source) & PUT .../thumb', 'GET /api/chats/status + POST /api/chats/import'], 'sm', s3, 22);
+  tx(1030, 136, ['GET /api/session   +   GET /api/app-key', 'GET /api/files (+ Stats)  &  by-hash/<sha256>', 'POST /api/upload (+X-Source) & PUT .../thumb', 'GET /api/chats/status + POST /api/chats/import'], 'sm', s3, 22);
 
   /* three doors from the phone to the server */
   arrow([[400, 236], [400, 420]], { both: true, flows: 'browse chat', label: { x: 412, y: 298, t: 'door 1: WebView, cookie' } });
-  arrow([[740, 236], [740, 420]], { both: true, flows: 'download', label: { x: 752, y: 298, t: 'door 2: Downloader, cookie' } });
-  arrow([[1275, 236], [1275, 420]], { both: true, flows: 'setup browse enable backup chat', label: { x: 1287, y: 298, t: 'door 3: StashApi, API key' } });
+  arrow([[740, 236], [740, 420]], { both: true, flows: 'download', label: { x: 752, y: 298, t: 'door 2: DownloadService + Downloader' } });
+  arrow([[1275, 236], [1275, 420]], { both: true, flows: 'setup browse native enable backup chat', label: { x: 1287, y: 298, t: 'door 3: StashApi, API key / cookie' } });
 
   /* ================= PHONE (3 columns with 80px and 110px gutters + 65px right gutter) ================= */
-  box(40, 340, 1515, 1090, { fill: 'z-client', r: 18, amp: 2.6 });
+  box(40, 340, 1515, 1100, { fill: 'z-client', r: 18, amp: 2.6 });
   tx(70, 376, 'Phone', 'zone');
-  tx(170, 376, 'Android 10+, Kotlin', 'lab');
+  tx(170, 376, 'Android 10+, Kotlin (native screens + WebView until replaced)', 'lab');
 
-  /* ---- column 1 (x=70..450): MainActivity ---- */
-  var ma = box(70, 420, 380, 650, { fill: 'z-box', flows: 'setup browse download enable chat' });
+  /* ---- column 1 (x=70..450): MainActivity + FoldersView + StatsView ---- */
+  var ma = box(70, 420, 380, 560, { fill: 'z-box', flows: 'setup browse native download enable chat' });
   tx(90, 452, 'MainActivity', 'h2', ma);
-  tx(225, 450, 'launcher, layered WebViews', 'lab', ma);
+  tx(225, 450, '3-section host & layers', 'lab', ma);
 
   function mini(x, y, w, h, flows, title, sub) {
     var m = box(x, y, w, h, { fill: 'z-mini', r: 8, amp: 1.2, flows: flows });
-    tx(x + 14, y + 23, title, '', m);
-    if (sub) tx(x + 14, y + 43, sub, 'sm', m);
+    tx(x + 14, y + 21, title, '', m);
+    if (sub) tx(x + 14, y + 40, sub, 'sm', m);
     return m;
   }
-  mini(90, 474, 340, 56, 'browse download enable chat', 'WebView + layers', 'base / stays alive; /chats & solo chats slide');
-  mini(90, 544, 340, 56, 'browse', 'load() pre-check & error overlay', '8s StashApi.session() check before WebView');
-  mini(90, 614, 340, 56, 'download', 'DownloadListener', 'file download links go to Downloader');
-  mini(90, 684, 340, 56, 'download enable browse chat', 'Bridge  window.StashApp', 'downloadZip, openSettings, openPage, closePage');
-  mini(90, 754, 340, 56, 'browse', 'WebChromeClient', 'ACTION_OPEN_DOCUMENT at storage root');
-  mini(90, 824, 340, 56, 'browse chat', 'Stack swipe & predictive Back', 'pop layer -> dialog -> stashBack() -> leave');
-  mini(90, 894, 340, 56, 'setup browse chat', 'onResume & onNewIntent', 'reload on address/error; EXTRA_PATH -> /chats');
+  mini(90, 470, 340, 52, 'setup browse native', 'SectionPager + BottomNavBar', 'Folders | Stash | Stats; Online & Local mode');
+  mini(90, 532, 340, 52, 'browse download enable chat', 'WebView + Page layers', 'base / alive; /chats layers with own error panels');
+  mini(90, 594, 340, 52, 'setup browse', 'load() Connecting… & error/Local', '6s timeout, offline fast-fail, Local mode');
+  mini(90, 656, 340, 52, 'download', 'DownloadListener', 'file links queue into DownloadService');
+  mini(90, 718, 340, 52, 'download enable browse chat', 'Bridge  window.StashApp', 'downloadZip, openSettings, openPage, lockPager');
+  mini(90, 780, 340, 52, 'browse', 'WebChromeClient  "Upload from…"', 'added folders or storage root (OPEN_DOCUMENT)');
+  mini(90, 842, 340, 52, 'browse chat', 'Stack swipe & predictive Back', 'stashBackInside() -> stashBack() -> pop/leave');
+  mini(90, 904, 340, 52, 'setup browse download chat', 'Banner (Events) & onResume', 'in-app progress/result bar, retry failed pages');
 
-  /* ---- column 2 (x=530..950): Downloader, BackupActivity, BackupScheduler, SetupActivity, Crypt15, Thumbs ---- */
-  var dl = box(530, 420, 420, 140, { fill: 'z-box', flows: 'download' });
-  tx(550, 450, 'Downloader', 'h2', dl);
-  tx(550, 475, ['its own HTTP request (GET or POST)', 'repeats the WebView cookie, streams body'], 'sm', dl, 20);
-  mini(550, 522, 380, 28, 'download', '', '');
-  tx(740, 542, 'saved in Downloads/Stash/', 'mid', null);
+  var fv = box(70, 1005, 380, 165, { fill: 'z-box', flows: 'native browse backup' });
+  tx(90, 1035, 'FoldersView + PullRefresh', 'h2', fv);
+  tx(90, 1061, [
+    'SAF browser + subfolder breadcrumbs',
+    'Search, Sort & filter, fading type/ext chips',
+    'BackupDb badges, local ACTION_VIEW open',
+    'Single-file upload (own thread) -> refresh Stash'
+  ], 'sm', fv, 22);
 
-  var ba = box(530, 598, 420, 250, { fill: 'z-box', flows: 'enable backup chat' });
-  tx(550, 628, 'BackupActivity + SwipeBack', 'h2', ba);
-  tx(550, 654, [
-    'photo/video cards: Wi-Fi, charging, folders',
-    'WhatsApp card (plain v1): key, folder picker,',
-    '   Chats now, Older media…, Stop, Open chats',
-    'watches network state (Waiting for Wi-Fi)',
-    'Enable: permissions, session check,',
-    '   API key via WebView cookie, then schedule'
+  var sv = box(70, 1192, 380, 165, { fill: 'z-box', flows: 'native browse setup' });
+  tx(90, 1222, 'StatsView + PullRefresh', 'h2', sv);
+  tx(90, 1248, [
+    'Connection card (Online / Local mode)',
+    'Stash Server stats + type breakdown + chats',
+    'Phone & Backup + StatFs storage, 3-dot Refresh',
+    'Animated card-height resize transitions'
+  ], 'sm', sv, 22);
+
+  /* ---- column 2 (x=530..950): DownloadService+Downloader, BackupActivity, BackupScheduler, SetupActivity, Crypt15, Thumbs ---- */
+  var dl = box(530, 420, 420, 150, { fill: 'z-box', flows: 'download' });
+  tx(550, 448, 'DownloadService + Downloader', 'h2', dl);
+  tx(550, 472, ['dataSync foreground queue, Cancel & "File N of M"', 'Notify channels + Banner view (Events); verifies size'], 'sm', dl, 20);
+  mini(550, 526, 380, 28, 'download', '', '');
+  tx(740, 546, 'saved in Downloads/Stash/', 'mid', null);
+
+  var ba = box(530, 606, 420, 266, { fill: 'z-box', flows: 'enable backup chat' });
+  tx(550, 636, 'BackupActivity + SwipeBack', 'h2', ba);
+  tx(550, 662, [
+    'Folders & filters: schedule (Off/1/6/12/24h),',
+    '   SAF folders, FileFilter types/exts, existing files',
+    '"Back up now" <-> "Cancel backup" + "Select files…"',
+    'WhatsApp card: key, SAF picker, switching',
+    '   "Back up chats now" / "Cancel backup", Older media…',
+    'Enable: session + app-key via cookie, network watch'
   ], 'sm', ba, 22);
 
-  var bs = box(530, 875, 420, 130, { fill: 'z-box', flows: 'enable backup chat' });
-  tx(550, 905, 'BackupScheduler', 'h2', bs);
-  tx(550, 932, [
-    'apply(): 1h photo job; applyChat(): 6h chat job',
-    'runNow() / runChatNow() (KEEP), stopChat()',
-    'waitingForWifi() / noteWifiWait() status helper'
+  var bs = box(530, 896, 420, 134, { fill: 'z-box', flows: 'enable backup chat' });
+  tx(550, 926, 'BackupScheduler', 'h2', bs);
+  tx(550, 952, [
+    'apply(): Off or 1/6/12/24h; runNow/runPicked',
+    'cancelByUser() pauses schedule until midnight',
+    'applyChat(): 6h, runChatNow(), stopChat(), WifiWait'
   ], 'sm', bs, 21);
 
-  var su = box(530, 1035, 420, 140, { fill: 'z-box', flows: 'setup' });
-  tx(550, 1065, 'SetupActivity', 'h2', su);
-  tx(550, 1091, [
-    'asks for the server address',
-    'checks GET /api/session (is it Stash?)',
-    'saves Prefs.serverUrl, opens MainActivity',
-    'new address clears key + photo history'
-  ], 'sm', su, 20);
+  var su = box(530, 1068, 420, 134, { fill: 'z-box', flows: 'setup' });
+  tx(550, 1098, 'SetupActivity', 'h2', su);
+  tx(550, 1124, [
+    'server address + GET /api/session check',
+    'or "Continue in Local mode (offline)"',
+    'new server resets schedules & BackupDb (keeps WA key)'
+  ], 'sm', su, 21);
 
-  var cr = box(530, 1205, 420, 100, { fill: 'z-box', flows: 'chat' });
-  tx(550, 1234, 'Crypt15', 'h2', cr);
-  tx(645, 1232, 'pure JVM, no Android classes', 'lab', cr);
-  tx(550, 1258, [
+  var cr = box(530, 1230, 420, 98, { fill: 'z-box', flows: 'chat' });
+  tx(550, 1258, 'Crypt15', 'h2', cr);
+  tx(645, 1256, 'pure JVM, no Android classes', 'lab', cr);
+  tx(550, 1282, [
     'parseKey() -> HMAC key -> protobuf IV',
     'streams AES-CTR + zlib in 64 KB chunks'
   ], 'sm', cr, 20);
 
-  var th = box(530, 1335, 420, 64, { fill: 'z-box', flows: 'backup chat' });
-  tx(550, 1365, 'Thumbs', 'h2', th);
-  tx(645, 1363, '320 px JPEG previews (<= 120 KB)', 'lab', th);
-  tx(550, 1386, 'EXIF-rotated images + video frames -> PUT .../thumb', 'sm', th);
+  var th = box(530, 1352, 420, 64, { fill: 'z-box', flows: 'backup chat' });
+  tx(550, 1382, 'Thumbs', 'h2', th);
+  tx(645, 1380, '320 px JPEG previews (<= 120 KB)', 'lab', th);
+  tx(550, 1403, 'EXIF-rotated images + video frames -> PUT .../thumb', 'sm', th);
 
   /* ---- column 3 (x=1060..1490): StashApi, BackupWorker, ChatBackupWorker ---- */
-  var sa = box(1060, 420, 430, 275, { fill: 'z-box', flows: 'setup browse enable backup chat' });
+  var sa = box(1060, 420, 430, 290, { fill: 'z-box', flows: 'setup browse native enable backup chat' });
   tx(1080, 452, 'StashApi', 'h2', sa);
   tx(1180, 450, 'the one HTTP client for the API', 'lab', sa);
   tx(1080, 482, [
-    'session()        is it Stash? api version?',
-    'fetchAppKey()    needs the WebView cookie',
-    'exists(sha256)   already on the server?',
-    'chatStatus()     server chat sha256 + maxBytes',
-    'putThumb(...)    PUT JPEG preview by hash',
-    'upload(...)      streams + X-Sha256 (+ X-Source)',
-    'errors: ApiException, SourceException, Cancelled'
+    'session()         is it Stash? api version?',
+    'fetchAppKey()     needs the WebView cookie',
+    'fetchStats()      server totals + breakdown (StatsView)',
+    'fetchChatSnapshot()  latest chat snapshot info',
+    'exists(sha256) / putThumb(...) / chatStatus()',
+    'upload(...)       streams + X-Sha256 (+ X-Source)',
+    'auth supports Bearer API key or cookie fallback'
   ], 'sm', sa, 22);
 
-  var bw = box(1060, 735, 430, 320, { fill: 'z-box', flows: 'backup' });
-  tx(1080, 766, 'BackupWorker', 'h2', bw);
-  tx(1245, 764, 'one photo/video pass, safe to stop', 'lab', bw);
-  tx(1080, 798, [
-    '1  MediaSource.list  (by Prefs filters)',
-    '2  BackupDb.isDone?  (same uri + size + date)',
-    '3  Skip if size > maxBytes (not recorded -> "too big")',
-    '4  hash the file  (SHA-256 + byte count)',
-    '5  StashApi.exists?  (present -> record, skip)',
+  var bw = box(1060, 742, 430, 326, { fill: 'z-box', flows: 'backup' });
+  tx(1080, 772, 'BackupWorker', 'h2', bw);
+  tx(1235, 770, 'FileSource + FileFilter + PickedFiles', 'lab', bw);
+  tx(1080, 804, [
+    '1  FileSource.list (SAF) or PickedFiles queue',
+    '2  FileFilter (type, excluded exts, since) & size > 0',
+    '3  BackupDb.isDone?  (same uri + size + date)',
+    '4  Skip if size > maxBytes (not recorded -> "too big")',
+    '5  hash (SHA-256) -> StashApi.exists? (skip if present)',
     '6  StashApi.upload + Thumbs.make -> putThumb',
-    '7  BackupDb.mark + Prefs.status + notification'
+    '7  BackupDb.mark + Notify + clear PickedFiles'
   ], 'sm', bw, 31);
 
-  var cw = box(1060, 1095, 430, 310, { fill: 'z-box', flows: 'chat' });
-  tx(1080, 1125, 'ChatBackupWorker + WaSource', 'h2', cw);
-  tx(1080, 1154, [
+  var cw = box(1060, 1100, 430, 310, { fill: 'z-box', flows: 'chat' });
+  tx(1080, 1130, 'ChatBackupWorker + WaSource', 'h2', cw);
+  tx(1080, 1159, [
     '1  StashApi.chatStatus()  (server sha256 + limit)',
     '2  WaSource.findNewest()  (SAF msgstore*.crypt15)',
     '3  Skip if stamp == Prefs.chatDone (unless force)',
@@ -324,122 +343,129 @@ svg{display:block;width:100%;min-width:1160px;height:auto}
     '7  Update Prefs.chatDone + chatStatus, delete temp'
   ], 'sm', cw, 24);
 
-  /* ---- arrows inside the phone (wide 80px / 110px gutters, 0 boxes crossed) ---- */
-  /* Gutter 1 (x=450..530): MainActivity <-> Downloader, BackupActivity, StashApi */
-  arrow([[450, 579], [1060, 579]], { flows: 'browse' }); /* load() pre-check passes cleanly between Downloader (560) and BackupActivity (598) */
-  arrow([[450, 642], [468, 642], [468, 465], [530, 465]], { flows: 'download' }); /* DownloadListener -> Downloader */
-  arrow([[450, 700], [488, 700], [488, 498], [530, 498]], { flows: 'download' }); /* Bridge.downloadZip -> Downloader */
-  arrow([[450, 725], [530, 725]], { flows: 'enable' }); /* Bridge.openSettings -> BackupActivity */
-  arrow([[530, 815], [510, 815], [510, 922], [450, 922]], { flows: 'chat' }); /* Open chats -> MainActivity.onNewIntent */
+  /* ---- arrows inside the phone (clean horizontal corridors + non-crossing gutters) ---- */
+  /* Gutter 1 (x=450..530): MainActivity / FoldersView / StatsView <-> Downloader / BackupActivity / StashApi */
+  arrow([[450, 588], [1060, 588]], { flows: 'browse setup' }); /* load() pre-check passes cleanly between DownloadService (570) and BackupActivity (606) */
+  arrow([[450, 1049], [1036, 1049], [1036, 650], [1060, 650]], { flows: 'native backup' }); /* FoldersView -> StashApi passes cleanly between BackupScheduler (1030) and SetupActivity (1068) */
+  arrow([[450, 1216], [1016, 1216], [1016, 678], [1060, 678]], { flows: 'native' }); /* StatsView -> StashApi passes cleanly between SetupActivity (1202) and Crypt15 (1230) */
+  arrow([[450, 674], [472, 674], [472, 468], [530, 468]], { flows: 'download' }); /* DownloadListener -> DownloadService */
+  arrow([[450, 738], [492, 738], [492, 502], [530, 502]], { flows: 'download' }); /* Bridge.downloadZip -> DownloadService */
+  arrow([[450, 756], [530, 756]], { flows: 'enable' }); /* Bridge.openSettings -> BackupActivity */
+  arrow([[530, 836], [510, 836], [510, 926], [450, 926]], { flows: 'chat' }); /* Open chats -> MainActivity.onNewIntent */
 
-  /* Gutter 2 (x=950..1060): Column 2 <-> Column 3 (4 separate vertical tracks: 966, 992, 1016, 1042) */
-  arrow([[740, 848], [740, 875]], { flows: 'enable backup chat' }); /* BackupActivity -> BackupScheduler */
+  /* Gutter 2 (x=950..1060): Column 2 <-> Column 3 */
+  arrow([[740, 872], [740, 896]], { flows: 'enable backup chat' }); /* BackupActivity -> BackupScheduler */
   arrow([[950, 636], [1060, 636]], { flows: 'enable' }); /* BackupActivity -> StashApi */
-  arrow([[950, 1072], [1016, 1072], [1016, 672], [1060, 672]], { flows: 'setup' }); /* SetupActivity -> StashApi */
-  arrow([[950, 905], [1060, 905]], { flows: 'enable backup' }); /* BackupScheduler -> BackupWorker */
-  arrow([[950, 955], [992, 955], [992, 1135], [1060, 1135]], { flows: 'enable chat' }); /* BackupScheduler -> ChatBackupWorker */
-  arrow([[1060, 975], [966, 975], [966, 1352], [950, 1352]], { both: true, flows: 'backup' }); /* BackupWorker <-> Thumbs */
-  arrow([[1060, 1245], [950, 1245]], { both: true, flows: 'chat' }); /* ChatBackupWorker <-> Crypt15 */
-  arrow([[1060, 1380], [950, 1380]], { both: true, flows: 'chat' }); /* ChatBackupWorker <-> Thumbs */
-  arrow([[1275, 735], [1275, 695]], { flows: 'backup' }); /* BackupWorker -> StashApi */
-  arrow([[1490, 1235], [1538, 1235], [1538, 550], [1490, 550]], { flows: 'chat' }); /* ChatBackupWorker -> StashApi (outer right track) */
+  arrow([[950, 1094], [1028, 1094], [1028, 692], [1060, 692]], { flows: 'setup' }); /* SetupActivity -> StashApi */
+  arrow([[950, 925], [1060, 925]], { flows: 'enable backup' }); /* BackupScheduler -> BackupWorker */
+  arrow([[950, 975], [992, 975], [992, 1135], [1060, 1135]], { flows: 'enable chat' }); /* BackupScheduler -> ChatBackupWorker */
+  arrow([[1060, 985], [966, 985], [966, 1368], [950, 1368]], { both: true, flows: 'backup' }); /* BackupWorker <-> Thumbs */
+  arrow([[1060, 1255], [950, 1255]], { both: true, flows: 'chat' }); /* ChatBackupWorker <-> Crypt15 */
+  arrow([[1060, 1396], [950, 1396]], { both: true, flows: 'chat' }); /* ChatBackupWorker <-> Thumbs */
+  arrow([[1275, 742], [1275, 710]], { flows: 'backup' }); /* BackupWorker -> StashApi */
+  arrow([[1490, 1245], [1538, 1245], [1538, 550], [1490, 550]], { flows: 'chat' }); /* ChatBackupWorker -> StashApi (outer right track) */
 
-  /* ================= ON THE PHONE: state and Android services ================= */
-  box(40, 1510, 1515, 260, { fill: 'z-data', r: 18, amp: 2.6 });
-  tx(70, 1750, 'On the phone', 'zone');
-  tx(250, 1750, 'app storage and Android services', 'lab');
+  /* ================= ON THE PHONE: state and Android storage ================= */
+  box(40, 1510, 1515, 270, { fill: 'z-data', r: 18, amp: 2.6 });
+  tx(70, 1760, 'On the phone', 'zone');
+  tx(250, 1760, 'app storage and SAF / Android grants (no storage permissions)', 'lab');
 
-  var d1 = box(70, 1565, 225, 145, { fill: 'z-box', flows: 'browse download enable' });
+  var d1 = box(70, 1565, 225, 155, { fill: 'z-box', flows: 'browse native download enable' });
   tx(86, 1598, 'CookieManager', 'h2', d1);
-  tx(86, 1624, ['WebView cookie jar', 'holds stash_session', 'read by Downloader,', 'BackupActivity enable'], 'sm', d1, 20);
+  tx(86, 1624, ['WebView cookie jar', 'holds stash_session', 'read by Downloader,', 'BackupActivity, Folders, Stats'], 'sm', d1, 20);
 
-  var d2 = box(320, 1565, 335, 145, { fill: 'z-box', flows: 'setup browse enable backup chat' });
+  var d2 = box(320, 1565, 335, 155, { fill: 'z-box', flows: 'setup browse native enable backup chat' });
   tx(336, 1598, 'Prefs', 'h2', d2);
   tx(402, 1596, 'SharedPreferences "stash"', 'lab', d2);
-  tx(336, 1622, ['serverUrl, apiKey, backupEnabled', 'wifiOnly, chargingOnly, buckets, status', 'chatEnabled, chatKey, chatTree,', 'chatDone, chatLastRun, chatStatus'], 'sm', d2, 20);
+  tx(336, 1622, ['serverUrl, apiKey, localMode', 'backupHours, folders, filters, browseTrees', 'wifiOnly, chargingOnly, pausedUntil, status', 'chatEnabled, chatKey, chatTree, chatDone'], 'sm', d2, 20);
 
-  var d3 = box(680, 1565, 235, 145, { fill: 'z-box', flows: 'backup setup chat' });
+  var d3 = box(680, 1565, 235, 155, { fill: 'z-box', flows: 'backup native setup chat' });
   tx(696, 1598, 'BackupDb', 'h2', d3);
   tx(810, 1596, 'v2', 'lab', d3);
-  tx(696, 1624, ['SQLite backup.db', 'uri + size + modified', 'uploaded / present /', 'mismatch / skipped'], 'sm', d3, 20);
+  tx(696, 1624, ['SQLite backup.db', 'uri + size + modified', 'uploaded / present /', 'mismatch + countsByStatus'], 'sm', d3, 20);
 
-  var d4 = box(940, 1565, 240, 145, { fill: 'z-box', flows: 'backup enable' });
-  tx(956, 1598, 'MediaStore', 'h2', d4);
-  tx(956, 1624, ['photos + videos via', 'ContentResolver +', 'ACCESS_MEDIA_LOC'], 'sm', d4, 20);
+  var d4 = box(940, 1565, 240, 155, { fill: 'z-box', flows: 'backup native browse enable' });
+  tx(956, 1598, 'SAF + PickedFiles', 'h2', d4);
+  tx(956, 1624, ['chosen backup & browse', 'trees (FileSource)', '+ PickedFiles URI queue'], 'sm', d4, 20);
 
-  var d5 = box(1205, 1565, 285, 145, { fill: 'z-box', flows: 'chat' });
-  tx(1221, 1598, 'SAF + cacheDir', 'h2', d5);
+  var d5 = box(1205, 1565, 285, 155, { fill: 'z-box', flows: 'chat' });
+  tx(1221, 1598, 'WhatsApp SAF + cache', 'h2', d5);
   tx(1221, 1624, ['persisted WhatsApp', 'tree URI (read-only)', '+ wa-decrypted.db'], 'sm', d5, 20);
 
-  /* spaced, non-box-crossing routing lanes between Phone (y=1430) and On the phone (y=1565) */
-  arrow([[160, 1070], [160, 1565]], { both: true, flows: 'browse download enable', label: { x: 170, y: 1475, t: 'cookie' } });
-  arrow([[390, 1565], [390, 1070]], { flows: 'setup browse', label: { x: 324, y: 1475, t: 'serverUrl' } });
-  arrow([[530, 1110], [492, 1110], [492, 1565]], { flows: 'setup', label: { x: 500, y: 1475, t: 'serverUrl' } });
-  arrow([[1060, 1030], [1042, 1030], [1042, 1462], [755, 1462], [755, 1565]], { both: true, flows: 'backup' }); /* BackupWorker <-> BackupDb */
-  arrow([[1100, 1405], [1100, 1488], [845, 1488], [845, 1565]], { both: true, flows: 'chat' }); /* ChatBackupWorker <-> BackupDb */
-  arrow([[1490, 960], [1514, 960], [1514, 1472], [1140, 1472], [1140, 1565]], { flows: 'backup', label: { x: 1148, y: 1525, t: 'media' } }); /* BackupWorker -> MediaStore via right gutter */
-  arrow([[1345, 1405], [1345, 1565]], { both: true, flows: 'chat', label: { x: 1355, y: 1525, t: 'crypt15 + media' } });
+  /* non-crossing routing lanes between Phone (y=1440) and On the phone (y=1565) */
+  arrow([[70, 932], [54, 932], [54, 1465], [160, 1465], [160, 1565]], { both: true, flows: 'browse native download enable', label: { x: 170, y: 1505, t: 'cookie' } });
+  arrow([[365, 1565], [365, 1455], [468, 1455], [468, 955], [450, 955]], { flows: 'setup browse native', label: { x: 300, y: 1505, t: 'serverUrl / mode' } });
+  arrow([[530, 1135], [492, 1135], [492, 1565]], { flows: 'setup', label: { x: 500, y: 1505, t: 'serverUrl / mode' } });
+  arrow([[450, 1140], [478, 1140], [478, 1474], [716, 1474], [716, 1565]], { both: true, flows: 'native backup' }); /* FoldersView <-> BackupDb */
+  arrow([[1060, 1030], [1046, 1030], [1046, 1460], [776, 1460], [776, 1565]], { both: true, flows: 'backup' }); /* BackupWorker <-> BackupDb */
+  arrow([[1100, 1410], [1100, 1488], [855, 1488], [855, 1565]], { both: true, flows: 'chat' }); /* ChatBackupWorker <-> BackupDb */
+  arrow([[450, 1156], [462, 1156], [462, 1500], [1005, 1500], [1005, 1565]], { flows: 'native', label: { x: 1014, y: 1534, t: 'browse' } }); /* FoldersView <-> SAF */
+  arrow([[1490, 960], [1518, 960], [1518, 1472], [1140, 1472], [1140, 1565]], { flows: 'backup', label: { x: 1148, y: 1534, t: 'files' } }); /* BackupWorker -> SAF + PickedFiles */
+  arrow([[1345, 1410], [1345, 1565]], { both: true, flows: 'chat', label: { x: 1355, y: 1534, t: 'crypt15 + media' } });
 
   /* ================= NOTES ================= */
-  var n1 = box(40, 1810, 742, 290, { fill: 'z-box', r: 14 });
-  tx(60, 1846, 'Rules to keep it tidy', 'h2', n1);
-  tx(60, 1880, [
+  var n1 = box(40, 1820, 742, 310, { fill: 'z-box', r: 14 });
+  tx(60, 1856, 'Rules to keep it tidy', 'h2', n1);
+  tx(60, 1890, [
     '• Every call to the server goes through StashApi, Downloader',
     '   or the WebView. Never add a fourth way.',
-    '• No network on the main thread: use Thread { } or a worker.',
+    '• One app becoming fully native; WebView stays until native screens replace it.',
+    '• Split any code file once it passes 100 KB.',
+    '• No network on the main thread: use Thread { } / executors / workers.',
     '• The server contract is API.md. Change it there first.',
-    '• BackupWorker records each finished file straight away, so a',
-    '   stopped run resumes. ChatBackupWorker skips unchanged backups.',
+    '• BackupWorker records each finished file straight away; PickedFiles',
+    '   clears on finish/cancel/fatal error; ChatBackupWorker skips unchanged.',
     '• Workers talk to BackupActivity only through Prefs.',
-    '• Both backups are one-way. Never delete anything on the phone.',
-    '• New dependency? Needs a reason. Today: core, activity, work.'
-  ], '', n1, 23);
+    '• Both backups are one-way. New dependency needs a written reason.'
+  ], '', n1, 22);
 
-  var n2 = box(813, 1810, 742, 290, { fill: 'z-box', r: 14 });
-  tx(833, 1846, 'Where to change what', 'h2', n2);
-  tx(833, 1880, [
+  var n2 = box(813, 1820, 742, 310, { fill: 'z-box', r: 14 });
+  tx(833, 1856, 'Where to change what', 'h2', n2);
+  tx(833, 1890, [
+    '3 sections & Local mode  →  SectionPager.kt, FoldersView.kt,',
+    '   StatsView.kt, PullRefresh.kt, MainActivity.kt, SetupActivity.kt',
     'New setting  →  Prefs.kt, BackupActivity.kt, BackupScheduler.kt',
     'New server route  →  API.md, server.py / chats.py, StashApi.kt',
-    'Photo/video backup  →  MediaSource.kt, BackupWorker.kt, BackupDb.kt, Thumbs.kt',
+    'Folder backup  →  FileSource.kt, FileFilter.kt, PickedFiles.kt,',
+    '   BackupWorker.kt, BackupDb.kt, Thumbs.kt',
     'WhatsApp chat backup  →  WhatsAppBackup.kt, Crypt15.kt, Thumbs.kt',
-    'Downloads and zips  →  Downloader.kt, MainActivity.kt',
+    'Downloads and zips  →  DownloadService.kt, Downloader.kt, Notify.kt, Banner.kt',
     'Website hooks & page stack  →  MainActivity.kt, SwipeBack.kt,',
-    '   index.html, chats.html (window.StashApp + window.stashBack)',
-    'Permissions, service, cleartext http  →',
-    '   AndroidManifest.xml, res/xml/network_security_config.xml'
-  ], '', n2, 23);
+    '   index.html, chats.html (window.StashApp + window.stashBack)'
+  ], '', n2, 22);
 
-  var n3 = box(40, 2125, 742, 215, { fill: 'z-box', r: 14 });
-  tx(60, 2160, 'Threads and lifetimes', 'h2', n3);
-  tx(60, 2194, [
-    '• Screens and the WebView run on the main thread. Calls from',
-    '   the page (StashApp.*) arrive on a WebView thread.',
-    '• Setup check, MainActivity load(), enable, and downloads each run',
-    '   in a plain Thread { } and report back with runOnUiThread.',
-    '• Backups run in WorkManager: 1h for photos/videos, 6h for chats,',
-    '   plus manual "now" runs. Progress uses a dataSync service.'
+  var n3 = box(40, 2155, 742, 215, { fill: 'z-box', r: 14 });
+  tx(60, 2190, 'Threads and lifetimes', 'h2', n3);
+  tx(60, 2224, [
+    '• Screens, SectionPager and WebView run on the main thread.',
+    '   Calls from the page (StashApp.*) arrive on a WebView thread.',
+    '• Setup, MainActivity load() (6s timeout), FoldersView and StatsView',
+    '   use background threads / executors; DownloadService queues sequentially.',
+    '• Backups run in WorkManager: Off / 1 / 6 / 12 / 24h for folders,',
+    '   6h for chats, plus manual runs. Both use dataSync foreground services.'
   ], '', n3, 23);
 
-  var f2 = box(813, 2125, 742, 215, { fut: true, r: 14 });
-  tx(833, 2160, 'Not built yet / open upgrades', 'futt', f2);
+  var f2 = box(813, 2155, 742, 215, { fut: true, r: 14 });
+  tx(833, 2190, 'Not built yet / open upgrades', 'futt', f2);
   [
-    ['Resumable uploads', 'needs a server route that accepts byte ranges'],
-    ['Share to Stash & mobile-data override', 'Android share sheet + "Use mobile data this once"'],
-    ['Restyle WhatsApp card + contact names', 'polish BackupActivity chats card; optional wa.db'],
-    ['Folders, tags, per-user keys', 'needs server-side folders and user accounts']
+    ['Native rewrite of Stash & Chats', 'browsing, viewer, upload & chats (retire WebView)'],
+    ['Crypt15 cut-off check & bug fixes', 'inflater.finished() check, / error layers, stale banner'],
+    ['Resumable uploads & Share to Stash', 'byte-range API route + Android share sheet'],
+    ['Waveforms, stats, insets & wa.db', 'audio waveforms, targetSdk 35 insets, contact names']
   ].forEach(function (it, i) {
-    tx(833, 2195 + i * 35, it[0] + '  —  ', '', f2);
-    tx(1165, 2195 + i * 35, it[1], 'sm', f2);
+    tx(833, 2225 + i * 35, it[0] + '  —  ', '', f2);
+    tx(1178, 2225 + i * 35, it[1], 'sm', f2);
   });
 
   /* ---------------- path highlighter ---------------- */
   var texts = {
     all: 'Showing everything. Pick a path to see which parts it uses.',
-    setup: 'First launch: MainActivity finds no server address and opens SetupActivity. It checks GET /api/session through StashApi, saves Prefs.serverUrl and opens MainActivity. Changing the address clears the old API key and photo backup history (chatEnabled reset is still open in TASKS.md).',
-    browse: 'Browsing: MainActivity pre-checks GET /api/session (8s timeout) and keeps / in its base WebView while pushing /chats (and narrow-screen solo chats) as native layered WebViews with left-edge swipe and predictive Back. Uploads use ACTION_OPEN_DOCUMENT rooted at main storage.',
-    download: 'Download: file links reach DownloadListener (GET). Zips go through StashApp.downloadZip (POST). Downloader repeats the request with the WebView cookie and saves into Downloads/Stash.',
-    enable: 'Turning backup on: BackupActivity checks permissions (or 64-digit key + SAF folder for chats), verifies GET /api/session, exchanges the WebView cookie at GET /api/app-key, stores apiKey in Prefs, and schedules WorkManager via BackupScheduler.',
-    backup: 'Photo/video backup: BackupWorker lists MediaStore items, skips what BackupDb says is done, skips files over maxBytes as "too big", hashes each new file, checks GET /api/files/by-hash/<sha256>, uploads with X-Sha256, and uploads a 320 px JPEG preview via Thumbs + putThumb.',
+    setup: 'First launch & Local mode: MainActivity finds no server address and opens SetupActivity, which checks GET /api/session via StashApi or lets you enter Local mode (offline). MainActivity shows a "Connecting…" spinner with a 6s timeout and fast offline fail, letting you switch Online/Local anytime.',
+    browse: 'Stash & 3 tabs: SectionPager + BottomNavBar swipe between Folders, Stash (/), and Stats. MainActivity keeps / alive while pushing /chats and solo chats as layered WebViews, locks pager swipes via StashApp.lockPager in dialogs/viewer/chips, and opens "Upload from…" on +.',
+    native: 'Folders & Stats: FoldersView browses added SAF folders offline/online (search, Sort & filter, fading type/extension chips, BackupDb badges, ACTION_VIEW, dedicated-thread upload via StashApi that refreshes Stash & Stats). StatsView shows Connection, Server stats/chats, Phone & Backup, and StatFs storage with animated cards and PullRefresh.',
+    download: 'Downloads: file links reach DownloadListener and zips use StashApp.downloadZip. DownloadService queues transfers sequentially in a dataSync foreground service using Downloader, shows progress + Cancel + "File N of M" via Notify, posts Events to the in-app Banner view, and saves into Downloads/Stash.',
+    enable: 'Turning backup on: pick SAF folders or enter a 64-digit key + WhatsApp folder, set schedule (Off / 1 / 6 / 12 / 24h) and filters, verify GET /api/session, exchange the WebView cookie at GET /api/app-key, store apiKey in Prefs, and schedule WorkManager via BackupScheduler.',
+    backup: 'Folder backup: BackupWorker walks chosen SAF folders via FileSource + FileFilter (or one-off PickedFiles), skips 0-byte files and files over maxBytes as "too big", checks BackupDb, hashes and checks GET /api/files/by-hash/<sha256>, uploads with X-Sha256, and sends 320 px JPEG previews via Thumbs + putThumb.',
     chat: 'WhatsApp chat backup (v1): ChatBackupWorker checks GET /api/chats/status, finds the newest msgstore*.crypt15 via WaSource (SAF), streams decryption with Crypt15 into cacheDir/wa-decrypted.db while hashing, POSTs to /api/chats/import if changed, and backs up SHA-256-matched chat media (X-Source: whatsapp) + Thumbs previews.'
   };
   var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));

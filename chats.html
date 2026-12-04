@@ -85,7 +85,38 @@ header small{color:var(--muted);min-width:0;white-space:nowrap;overflow:hidden;t
 .sbox input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 #rows{overflow:auto;flex:1}
 .chat{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 14px;cursor:pointer;touch-action:manipulation;transition:transform .08s,background .15s}
-.chat:hover,.chat.on{background:var(--bg)}
+.chat:hover,.chat.on,.crow.on .chat{background:var(--bg)}
+/* a chat row = the chat button (plus, while choosing chats, a round tick box on its right) */
+.crow{display:flex;align-items:center;border-bottom:1px solid var(--line)}
+.crow .chat{flex:1;min-width:0;width:auto;border-bottom:0}
+.star{flex:none;color:#f59e0b}
+.chk{flex:none;width:22px;height:22px;margin:0 14px 0 4px;border:2px solid var(--muted);border-radius:50%;display:grid;place-items:center;color:var(--accent-ink);transition:background .15s,border-color .15s}
+.chk svg{width:14px;height:14px;stroke-width:3;opacity:0;transition:opacity .15s}
+.crow.picked .chk{background:var(--accent);border-color:var(--accent)}
+.crow.picked .chk svg{opacity:1}
+/* the ⋮ menu (top right): backup info, which chats to show, and the select-and-confirm actions */
+header{position:relative}
+#moreBtn{margin-left:auto}
+.solo #moreBtn{display:none}
+#menu{position:absolute;right:8px;top:calc(100% + 4px);z-index:60;min-width:250px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:6px;animation:show .15s}
+#menu[hidden]{display:none}
+#info{padding:8px 12px;color:var(--muted);font-size:12.5px;border-bottom:1px solid var(--line);margin-bottom:4px}
+#info:empty{display:none}
+.mh{padding:6px 12px 2px;font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.mi{display:flex;width:100%;align-items:center;gap:10px;border:0;background:none;text-align:left;padding:10px 12px;border-radius:10px;cursor:pointer}
+.mi .lbl{flex:1}
+.mi:hover{background:var(--bg)}
+.mi:disabled{opacity:.45;cursor:default}
+.mi.on{font-weight:600;color:var(--accent)}
+.msep{height:1px;background:var(--line);margin:4px 0}
+/* select-and-confirm bar above the chat list */
+#selbar{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--accent-soft);border-bottom:1px solid var(--line)}
+#selbar[hidden]{display:none}
+#selMsg{flex:1;min-width:0;font-size:13px}
+.btn.ok{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn:disabled{opacity:.5;pointer-events:none}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:calc(100vw - 32px);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:13.5px;z-index:90;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.on{opacity:1}
 .chat:active{transform:scale(.98);background:color-mix(in srgb,var(--ink) 9%,transparent)}
 .chat .top{display:flex;gap:8px}
 .chat .nm{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -152,13 +183,17 @@ body.has-chat #qrow{display:block}
   <div class="sp-bar"><i></i></div>
 </div>
 <div id="busy" aria-hidden="true"><i></i></div>
+<div id="toast" role="status"></div>
 <div id="page">
 <header>
   <a class="btn" id="home" href="/" title="Back to files" aria-label="Back to files"><svg class="i" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></a>
-  <b>WhatsApp chats</b><small id="info"></small>
+  <b>WhatsApp chats</b>
+  <button id="moreBtn" class="btn" type="button" title="More" aria-label="More"><svg class="i" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button>
+  <div id="menu" hidden><div id="info"></div><div id="menuItems"></div></div>
 </header>
 <div id="app">
   <section id="list">
+    <div id="selbar" hidden><button id="selCancel" class="btn pill" type="button">Cancel</button><span id="selMsg"></span><button id="selOk" class="btn pill ok" type="button" disabled>Confirm</button></div>
     <div class="sbox"><svg class="i" viewBox="0 0 24 24"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"/><path d="M21 21l-4.3-4.3"/></svg><input id="filter" type="search" placeholder="Search chats" autocomplete="off"></div>
     <div id="rows"><div class="loading"><i></i></div></div>
   </section>
@@ -306,18 +341,112 @@ async function boot() {
   finally { hideSplash(); }
 }
 
+/* Marks on chats, kept on the server by chat id (so they survive the next backup): "archived" (tucked away from the main list)
+   and "favorite" (starred, listed first). They are changed from the ⋮ menu with select-then-confirm: tick chats, press Confirm.
+   view = 'all' | 'favs' | 'archived' (which chats the list shows). sel = null, or {field, pending: Map(jid -> wanted state)}. */
+let view = 'all', sel = null;
+const CHECK_SVG = '<svg class="i" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>';
+const MORE_COUNTS = () => { let a = 0, f = 0; for (const c of chats) { if (c.archived) a++; else if (c.favorite) f++; } return {a, f}; };
+const selOn = c => sel.pending.has(c.jid) ? sel.pending.get(c.jid) : !!c[sel.field];
+
+let toastT = 0;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600);
+}
+
 function drawList() {
   const f = $('#filter').value.trim().toLowerCase();
-  const rows = chats.filter(c => !f || c.name.toLowerCase().includes(f)).map(c => {
-    const b = el('button', 'chat' + (cur && cur.id === c.id ? ' on' : ''));
-    b.type = 'button'; b.dataset.id = c.id;
-    const top = el('div', 'top'); top.append(el('span', 'nm', c.name), el('span', 'tm', c.last ? fmtList(c.last.ts) : ''));
+  const {a: nArch, f: nFav} = MORE_COUNTS();
+  if (!sel) { // an emptied view goes back to all chats
+    if (view === 'archived' && !nArch) view = 'all';
+    if (view === 'favs' && !nFav) view = 'all';
+  }
+  const inView = c => view === 'archived' ? !!c.archived : !c.archived && (view !== 'favs' || !!c.favorite);
+  const list = chats.filter(c => inView(c) && (!f || c.name.toLowerCase().includes(f)));
+  list.sort((x, y) => (y.favorite ? 1 : 0) - (x.favorite ? 1 : 0));   // favourites first; otherwise newest first, as sent
+  const rows = list.map(c => {
+    const row = el('div', 'crow' + (cur && cur.id === c.id ? ' on' : ''));
+    row.dataset.id = c.id;
+    const b = el('button', 'chat');
+    b.type = 'button';
+    const top = el('div', 'top');
+    top.append(el('span', 'nm', c.name));
+    if (c.favorite) top.append(el('span', 'star', '★'));
+    top.append(el('span', 'tm', c.last ? fmtList(c.last.ts) : ''));
     b.append(top, el('div', 'pv', c.last ? (c.last.me ? 'You: ' : '') + c.last.text : ''));
-    b.onclick = () => openChat(c);
-    return b;
+    row.append(b);
+    if (sel) {
+      const k = el('span', 'chk'); k.innerHTML = CHECK_SVG;   // fixed markup, no chat text in it
+      row.append(k);
+      row.classList.toggle('picked', !!c.jid && selOn(c));
+      if (c.jid) b.onclick = () => toggleSel(c, row);
+    } else b.onclick = () => openChat(c);
+    return row;
   });
-  $('#rows').replaceChildren(...(rows.length ? rows : [el('div', 'empty', 'Nothing matches.')]));
+  const none = view === 'archived' ? 'No archived chats.' : view === 'favs' ? 'No favorite chats yet.' : nArch && !chats.some(c => !c.archived) ? 'All chats are archived.' : 'No chats.';
+  $('#rows').replaceChildren(...(rows.length ? rows : [el('div', 'empty', f ? 'Nothing matches.' : none)]));
 }
+
+/* ---- select, then confirm ---- */
+function updateSel() {
+  const n = sel.pending.size;
+  const hint = sel.field === 'favorite' ? 'Tap chats to add or remove favorites' : view === 'archived' ? 'Untick the chats to bring back' : 'Tap the chats to archive';
+  $('#selMsg').textContent = n ? n + (n === 1 ? ' change' : ' changes') + ' to confirm' : hint;
+  $('#selOk').disabled = !n;
+}
+function startSelect(field) {
+  sel = {field, pending: new Map()};
+  closeMenu(); $('#selbar').hidden = false; updateSel(); drawList();
+}
+function endSelect() { sel = null; $('#selbar').hidden = true; drawList(); }
+function toggleSel(c, row) {
+  const want = !selOn(c);
+  if (want === !!c[sel.field]) sel.pending.delete(c.jid); else sel.pending.set(c.jid, want);
+  row.classList.toggle('picked', want);
+  updateSel();
+}
+async function confirmSel() {
+  if (!sel || !sel.pending.size) return;
+  const field = sel.field, add = [], remove = [], pending = sel.pending;
+  for (const [jid, v] of pending) (v ? add : remove).push(jid);
+  $('#selOk').disabled = true; busy(1);
+  try {
+    const r = await fetch('/api/chats/mark', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({field, add, remove})});
+    if (r.status === 401) { location.href = '/'; return; }
+    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
+    for (const c of chats) if (pending.has(c.jid)) c[field] = pending.get(c.jid);
+    endSelect();
+    toast('Saved');
+  } catch (e) { toast('Could not save: ' + e.message); if (sel) updateSel(); }
+  finally { busy(-1); }
+}
+$('#selCancel').onclick = endSelect;
+$('#selOk').onclick = confirmSel;
+
+/* ---- the ⋮ menu ---- */
+function closeMenu() { $('#menu').hidden = true; }
+function setView(v) { view = v; closeMenu(); $('#rows').scrollTop = 0; drawList(); }
+function openMoreMenu() {
+  const {a, f} = MORE_COUNTS(), box = $('#menuItems');
+  const item = (label, fn, o = {}) => {
+    const b = el('button', 'mi' + (o.on ? ' on' : '')); b.type = 'button'; b.disabled = !!o.off;
+    b.append(el('span', 'lbl', label), el('span', 'ck', o.on ? '✓' : ''));
+    b.onclick = fn; return b;
+  };
+  box.replaceChildren(
+    el('div', 'mh', 'Show'),
+    item('All chats', () => setView('all'), {on: view === 'all'}),
+    item('Favorites (' + f + ')', () => setView('favs'), {on: view === 'favs', off: !f}),
+    item('Archived (' + a + ')', () => setView('archived'), {on: view === 'archived', off: !a}),
+    el('div', 'msep'),
+    item('Favorite chats…', () => startSelect('favorite')),
+    item(view === 'archived' ? 'Restore chats…' : 'Archive chats…', () => startSelect('archived')));
+  $('#menu').hidden = false;
+}
+$('#moreBtn').onclick = e => { e.stopPropagation(); if ($('#menu').hidden) openMoreMenu(); else closeMenu(); };
+document.addEventListener('click', e => { if (!$('#menu').hidden && !e.target.closest('#menu')) closeMenu(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#menu').hidden) closeMenu(); else if (sel) endSelect(); } });
 
 async function openChat(c) {
   /* in the app a chat on a narrow screen is its own page that the app slides in (and out again with the edge swipe) */
@@ -424,9 +553,12 @@ addEventListener('touchcancel', () => { stopMove(); if (drag && drag.on) settleD
 
 /* The Android app calls this when the back gesture / back button is used. true = handled here.
    An open chat on a narrow screen slides closed; anywhere else this page slides back to the files page. */
+window.stashBackInside = () => !SOLO && (narrowOpen() || !$('#menu').hidden || !!sel); // would Back stay on this page?
 window.stashBack = function () {
   if (SOLO) { StashApp.closePage(); return true; }
   if (narrowOpen()) { slideCloseChat(); return true; }
+  if (!$('#menu').hidden) { closeMenu(); return true; }   // back closes the menu, then leaves select mode, then the page
+  if (sel) { endSelect(); return true; }
   goHome();
   return true;
 };

@@ -321,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             fn()
         except ApiError as e:
-            if self.command in ("POST", "PATCH"):
+            if self.command in ("POST", "PATCH", "PUT"):
                 self.close_connection = True  # request body may be unread
             self._json(e.status, {"error": e.message}, {"Connection": "close"} if self.close_connection else None)
         except (BrokenPipeError, ConnectionResetError, socket.timeout, TimeoutError):
@@ -626,6 +626,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._upload()
         if p == "/api/chats/import":
             return self._chats_import()
+        if p == "/api/chats/archive":
+            return self._chats_archive()
+        if p == "/api/chats/mark":
+            return self._chats_mark()
         if p == "/api/zip":
             return self._zip()
         raise ApiError(404, "Not found")
@@ -704,6 +708,31 @@ class Handler(BaseHTTPRequestHandler):
                 raise
             row = DB.execute("SELECT * FROM files WHERE id = ?", (fid,)).fetchone()
         self._json(201, row_dict(row))
+
+    def _chats_archive(self):
+        """JSON {"jid": "<chat jid>", "archived": true|false}: tuck a chat away from the main list, or bring it back."""
+        data = self._read_json()
+        jid, flag = data.get("jid"), data.get("archived")
+        if not isinstance(jid, str) or not jid or len(jid) > 200 or not isinstance(flag, bool):
+            raise ApiError(400, 'Send {"jid": "<chat jid>", "archived": true or false}')
+        try:
+            n = chats.set_archived(jid, flag)
+        except chats.ChatError as e:
+            raise ApiError(e.status, e.message)
+        self._json(200, {"ok": True, "archivedCount": n})
+
+    def _chats_mark(self):
+        """JSON {"field": "archived"|"favorite", "add": [jid, ...], "remove": [jid, ...]}: change the marks on several chats at once."""
+        data = self._read_json()
+        field, add, remove = data.get("field"), data.get("add", []), data.get("remove", [])
+        ok = lambda v: isinstance(v, list) and len(v) <= 5000 and all(isinstance(j, str) and 0 < len(j) <= 200 for j in v)
+        if field not in chats.FIELDS or not ok(add) or not ok(remove):
+            raise ApiError(400, 'Send {"field": "archived" or "favorite", "add": [jid, ...], "remove": [jid, ...]}')
+        try:
+            counts = chats.set_flags(field, add, remove)
+        except chats.ChatError as e:
+            raise ApiError(e.status, e.message)
+        self._json(200, dict(counts, ok=True))
 
     def _chats_import(self):
         """Raw body = a plain (already decrypted) WhatsApp msgstore.db. Same headers as /api/upload."""

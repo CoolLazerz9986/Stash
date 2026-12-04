@@ -93,7 +93,7 @@ svg{display:block;width:100%;min-width:1100px;height:auto}
   <div class="canvas" tabindex="0" role="region" aria-label="Architecture diagram. Scrolls sideways on small screens.">
     <svg id="dia" viewBox="0 0 1400 1160" role="img" aria-labelledby="dia-t dia-d">
       <title id="dia-t">Stash architecture</title>
-      <desc id="dia-d">The browser front-end (index.html and chats.html) and Android app call the server's API over HTTP. The server's router passes requests to Auth, the File service (server.py), and the Chat service (chats.py), which read and write stash.db, thumbs, blobs, tmp, chats snapshots, secret.key, and api.key on disk without crossing paths.</desc>
+      <desc id="dia-d">The browser front-end (index.html and chats.html) and 3-section Android app call the server's API over HTTP. The server's router passes requests to Auth, the File service (server.py), and the Chat service (chats.py), which read and write stash.db, thumbs, blobs, tmp, chats snapshots, flags.json, secret.key, and api.key on disk without crossing paths.</desc>
     </svg>
   </div>
 </main>
@@ -211,15 +211,15 @@ svg{display:block;width:100%;min-width:1100px;height:auto}
   tx(222, 112, 'index.html & chats.html', 'sm', fe);
 
   var m1 = box(90, 134, 180, 34, { fill: 'z-mini', r: 8, amp: 1.2, flows: 'download manage' });
-  tx(180, 157, 'File browser + thumbs', 'mid', m1);
+  tx(180, 157, 'Files, thumbs + filters', 'mid', m1);
   var m2 = box(290, 134, 180, 34, { fill: 'z-mini', r: 8, amp: 1.2, flows: 'upload' });
   tx(380, 157, 'Upload queue', 'mid', m2);
   var m3 = box(90, 176, 180, 34, { fill: 'z-mini', r: 8, amp: 1.2, flows: 'download' });
-  tx(180, 199, 'Preview / viewer', 'mid', m3);
+  tx(180, 199, 'Viewer (zoom, audio)', 'mid', m3);
   var m4 = box(290, 176, 180, 34, { fill: 'z-mini', r: 8, amp: 1.2, flows: 'login' });
   tx(380, 199, 'Login screen', 'mid', m4);
   var m5 = box(90, 218, 380, 32, { fill: 'z-mini', r: 8, amp: 1.2, flows: 'chats' });
-  tx(280, 240, 'WhatsApp chat viewer + media (chats.html)', 'mid', m5);
+  tx(280, 240, 'WhatsApp chats, media & archive/favs (chats.html)', 'mid', m5);
 
   var api = box(570, 100, 330, 145, { fill: 'z-box', flows: BK });
   tx(590, 136, ['File & chat', 'API calls'], 'h2', api, 28);
@@ -232,7 +232,7 @@ svg{display:block;width:100%;min-width:1100px;height:auto}
   /* ---------------- server ---------------- */
   var router = box(70, 415, 845, 82, { fill: 'z-box', flows: BK });
   tx(90, 452, 'Router', 'h2', router);
-  tx(190, 444, 'The Handler class. Checks login/key, routes /api/files, /thumb and /api/chats.', 'sm', router);
+  tx(190, 444, 'The Handler class. Checks login/key, routes /api/files, /thumb, /api/chats (+ /mark).', 'sm', router);
   tx(190, 468, 'Serves index.html and chats.html with security headers (CSP, nosniff).', 'sm', router);
 
   var auth = box(70, 555, 185, 165, { fill: 'z-box', flows: BK });
@@ -250,7 +250,7 @@ svg{display:block;width:100%;min-width:1100px;height:auto}
   var ch = box(715, 555, 200, 165, { fill: 'z-box', flows: 'chats' });
   tx(731, 588, 'Chat service', 'h2', ch);
   tx(731, 606, 'chats.py', 'lab', ch);
-  tx(731, 632, ['validate plain SQLite', 'index + .json + thumbs', 'keep newest snapshots', 'msgs + SHA media link'], 'sm', ch, 21);
+  tx(731, 632, ['validate plain SQLite', 'index + .json + flags.json', 'drop system-only chats', 'msgs + SHA media link'], 'sm', ch, 21);
 
   arrow([[162, 497], [162, 555]], { both: true, flows: BK });
   arrow([[574, 497], [574, 555]], { both: true, flows: 'upload download manage backup' });
@@ -285,7 +285,7 @@ svg{display:block;width:100%;min-width:1100px;height:auto}
 
   var cdir = box(790, 915, 125, 145, { fill: 'z-box', flows: 'chats' });
   tx(804, 947, 'chats/', 'h2', cdir);
-  tx(804, 973, ['meta.json', 'msgstore-*.db', '+ .db.json'], 'sm', cdir, 21);
+  tx(804, 973, ['meta + flags.json', 'msgstore-*.db', '+ .db.json'], 'sm', cdir, 21);
 
   /* clean, non-crossing lanes between Server (y=720) and Data on disk (y=915) */
   arrow([[132, 720], [132, 915]], { flows: BK, label: { x: 141, y: 815, t: 'keys' } });
@@ -312,10 +312,10 @@ svg{display:block;width:100%;min-width:1100px;height:auto}
 
   var f1 = box(990, 300, 370, 82, { fill: 'z-box', r: 14, flows: 'backup chats' });
   tx(1010, 330, 'Android app (v1)', 'h2', f1);
-  tx(1010, 355, 'WebView + photo & chat backup, uses API key', 'sm', f1);
+  tx(1010, 355, '3-tab shell (Folders/Stash/Stats), SAF + chat backup', 'sm', f1);
   arrow([[990, 340], [952, 340], [952, 456], [915, 456]], { both: true, flows: 'backup chats' });
 
-  var n2 = box(990, 405, 370, 360, { fill: 'z-box', r: 14 });
+  var n2 = box(990, 405, 370, 375, { fill: 'z-box', r: 14 });
   tx(1010, 440, 'Rules to keep it tidy', 'h2', n2);
   tx(1010, 474, [
     '• Clients only talk to the API, never data/.',
@@ -326,6 +326,7 @@ svg{display:block;width:100%;min-width:1100px;height:auto}
     '   healthz sits outside /api.',
     '• A new feature is a new route and a new',
     '   module (like chats.py), not bloat in Router.',
+    '• Split any code file once it passes 100 KB.',
     '• Never trust a file name. Disk only sees',
     '   random ids or timestamped snapshot names.',
     '• Chat key stays on the phone; server only',
@@ -349,10 +350,10 @@ svg{display:block;width:100%;min-width:1100px;height:auto}
     all: 'Showing everything. Pick a path to see which parts it uses.',
     login: 'Login: Auth checks the password, then signs a cookie with secret.key and sends it back. The browser attaches that cookie to every later request. The Android app also fetches api.key (GET /api/app-key) once, for background backup.',
     upload: 'Upload: the file goes browser, Router, File service. It is written to tmp/ while SHA-256 is computed, moved into blobs/, and recorded in stash.db (with optional X-Source tag). Small JPEG previews go to thumbs/ via PUT /api/files/by-hash/<sha256>/thumb.',
-    download: 'Download and preview: File service looks the file up in stash.db and streams it from blobs/ (or 320 px grid previews from thumbs/). Range support lets video and audio seek.',
-    backup: 'Phone backup: the Android app hashes each new photo/video, asks GET /api/files/by-hash/<sha256> whether the server already has it, uploads with the API key and X-Sha256, and sends a 320 px JPEG preview.',
+    download: 'Download and preview: File service looks the file up in stash.db and streams it from blobs/ (or 320 px grid previews from thumbs/). Range support lets video and audio seek, and index.html adds pinch/double-tap zoom, viewer swipe, and a custom audio player on phones.',
+    backup: 'Phone backup: the Android app hashes each matching file from chosen SAF folders (or PickedFiles), asks GET /api/files/by-hash/<sha256> whether the server already has it, uploads with the API key and X-Sha256, and sends a 320 px JPEG preview.',
     manage: 'Rename and delete: a rename only changes stash.db. A delete removes the row, the file in blobs/, and the thumbnail in thumbs/ once no file with that hash remains.',
-    chats: 'WhatsApp chats (v1): the Android app decrypts msgstore*.crypt15 on the phone and POSTs the plain SQLite file to /api/chats/import, plus SHA-256-matched chat media with X-Source: whatsapp. chats.py checks the schema, builds an index + .json summary, links media strictly by SHA-256 via vault_lookup(), serves message_thumbnail previews, and powers /chats (chats.html).'
+    chats: 'WhatsApp chats (v1): the Android app decrypts msgstore*.crypt15 on the phone and POSTs the plain SQLite file to /api/chats/import, plus SHA-256-matched chat media with X-Source: whatsapp. chats.py omits system-only chats, keeps archived/favorite marks in flags.json via POST /api/chats/mark, links media strictly by SHA-256, serves previews, and powers /chats (chats.html).'
   };
   var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
   var note = document.getElementById('note');

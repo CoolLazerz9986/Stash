@@ -10,6 +10,8 @@ Layout inside <data>/chats/:
     meta.json                      {"current": name, "snapshots": [{name, ts, size, sha256, chats, messages}, ...]}
     msgstore-<epoch>-<sha8>.db     one snapshot per accepted upload (a full copy of the phone's database)
     msgstore-<epoch>-<sha8>.db.json  chat list summary of that snapshot (built once, so listing chats is instant)
+    flags.json                     {"archived": [jid, ...], "favorite": [jid, ...]}  the user's marks on chats; kept by jid, so they
+                                   survive new snapshots (archive.json, the earlier file with only "archived", is still read once)
 Only the newest snapshot is shown. Older ones are kept (STASH_CHATS_KEEP, default 3; 0 = keep all) because WhatsApp
 forgets deleted messages and an older copy may still hold them.
 
@@ -140,18 +142,21 @@ def _rm(path):
 
 
 def _summary(db):
+    """One entry per chat. Chats that hold nothing but system messages (message_type 7: "X created group", "messages are
+    end-to-end encrypted", ...) are left out; they would only show "[System message]" in the list."""
     subject = "c.subject" if "subject" in _cols(db, "chat") else "NULL"
     rows = db.execute(
-        "SELECT c._id, j.raw_string, %s, s.n, s.last_id FROM chat c JOIN jid j ON j._id = c.jid_row_id "
-        "JOIN (SELECT chat_row_id AS cid, COUNT(*) AS n, MAX(_id) AS last_id FROM message GROUP BY chat_row_id) s "
+        "SELECT c._id, j.raw_string, %s, s.n, s.last_id, s.real FROM chat c JOIN jid j ON j._id = c.jid_row_id "
+        "JOIN (SELECT chat_row_id AS cid, COUNT(*) AS n, MAX(_id) AS last_id, "
+        "SUM(CASE WHEN message_type = 7 THEN 0 ELSE 1 END) AS real FROM message GROUP BY chat_row_id) s "
         "ON s.cid = c._id" % subject).fetchall()
     out = []
-    for cid, raw, subj, n, last_id in rows:
-        if (raw or "").startswith("status@") or not n:
+    for cid, raw, subj, n, last_id, real in rows:
+        if (raw or "").startswith("status@") or not n or not real:
             continue
         m = db.execute("SELECT from_me, timestamp, message_type, text_data FROM message WHERE _id = ?", (last_id,)).fetchone()
         out.append({
-            "id": cid, "name": _chat_name(raw, subj), "jid": raw, "group": (raw or "").endswith("@g.us"), "count": n,
+            "id": cid, "name": _chat_name(raw, subj), "jid": raw, "group": (raw or "").endswith("@g.us"), "count": n, "real": real,
             "last": {"ts": _sec(m[1]), "me": bool(m[0]), "text": _preview(m[2], m[3])[:140]} if m else None,
         })
     out.sort(key=lambda c: c["last"]["ts"] if c["last"] else 0, reverse=True)
@@ -214,6 +219,56 @@ def status():
     return {"snapshot": _current(), "maxBytes": MAX_BYTES, "keep": KEEP}
 
 
+FIELDS = ("archived", "favorite")
+
+
+def _flags():
+    """{"archived": set, "favorite": set}. Falls back to the earlier archive.json until flags.json exists."""
+    for name in ("flags.json", "archive.json"):
+        try:
+            data = json.loads((DIR / name).read_text())
+            return {k: set(x for x in data.get(k, []) if isinstance(x, str)) for k in FIELDS}
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return {k: set() for k in FIELDS}
+
+
+def set_flags(field, add, remove):
+    """Mark the chats in [add] and unmark those in [remove] for [field] ("archived" or "favorite"), in one write.
+    Returns {"archivedCount", "favoriteCount"}."""
+    if field not in FIELDS:
+        raise ChatError(400, 'field must be "archived" or "favorite"')
+    with LOCK:
+        f = _flags()
+        s = f[field]
+        s.difference_update(remove)
+        if len(s | set(add)) > 50000:
+            raise ChatError(400, "Too many marked chats")
+        s.update(add)
+        t = DIR / "flags.json.tmp"
+        t.write_text(json.dumps({k: sorted(v) for k, v in f.items()}))
+        os.replace(str(t), str(DIR / "flags.json"))
+        return {"archivedCount": len(f["archived"]), "favoriteCount": len(f["favorite"])}
+
+
+def set_archived(jid, flag):
+    """Archive (flag True) or bring back (False) one chat. Returns how many chats are archived now."""
+    return set_flags("archived", [jid] if flag else [], [] if flag else [jid])["archivedCount"]
+
+
+def _rebuild(cur):
+    """Summaries written before system-only chats were left out have no "real" count: build this one again, once."""
+    db = _open(DIR / cur["name"])
+    try:
+        chats = _summary(db)
+    finally:
+        db.close()
+    t = DIR / (cur["name"] + ".json.tmp")
+    t.write_text(json.dumps(chats))
+    os.replace(str(t), str(DIR / (cur["name"] + ".json")))
+    return chats
+
+
 def overview():
     cur = _current()
     if not cur:
@@ -222,7 +277,20 @@ def overview():
         chats = json.loads((DIR / (cur["name"] + ".json")).read_text())
     except (OSError, ValueError):
         chats = []
-    return {"snapshot": cur, "chats": chats}
+    if chats and any("real" not in c for c in chats):
+        if IMPORTING.acquire(blocking=False):  # one heavy job at a time on a small machine; if an import runs, show the old list
+            try:
+                chats = _rebuild(cur)
+            except (OSError, sqlite3.DatabaseError):
+                pass
+            finally:
+                IMPORTING.release()
+    f = _flags()
+    for c in chats:
+        c["archived"] = c.get("jid") in f["archived"]
+        c["favorite"] = c.get("jid") in f["favorite"]
+    return {"snapshot": cur, "chats": chats,
+            "archivedCount": sum(1 for c in chats if c["archived"]), "favoriteCount": sum(1 for c in chats if c["favorite"] and not c["archived"])}
 
 
 def _tables(db):
@@ -335,4 +403,4 @@ def messages(chat_id, before=0, limit=100, q="", lookup=None):
             if md["hash"] and md["hash"] in found:
                 item["media"]["file"] = found[md["hash"]]
         out.append(item)
-    return {"messages": out, "more": more}
+    return {"messages": out, "more": more}

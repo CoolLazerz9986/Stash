@@ -16,7 +16,7 @@ class WrongKeyException(message: String) : Exception(message)
 
 /**
  * Decrypts a WhatsApp "end-to-end encrypted backup" file (msgstore.db.crypt15) using the 64-digit key.
- * No Android classes here on purpose: it runs on a plain JVM too (tests/jvm/Crypt15Test.kt).
+ * No Android classes here on purpose: it runs on a plain JVM too (tests/jvm/Crypt15Test.kt, which says how to run it).
  *
  * File layout (verified against wa-crypt-tools):
  *   [1 byte: header size N] [optional 0x01 byte] [N bytes protobuf header, holds the 16-byte IV]
